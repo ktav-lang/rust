@@ -602,6 +602,11 @@ fn serialize_map_requires_unique_names_and_complete_pairs() {
                     map.serialize_value(&1)?;
                 }
                 2 => map.serialize_key("x")?,
+                4 => {
+                    map.serialize_entry("first", &1)?;
+                    map.serialize_entry("second", &2)?;
+                    map.serialize_entry("second", &3)?;
+                }
                 _ => map.serialize_value(&1)?,
             }
             map.end()
@@ -612,6 +617,7 @@ fn serialize_map_requires_unique_names_and_complete_pairs() {
         (1, "serialize_key before previous value"),
         (2, "map ended without a value"),
         (3, "serialize_value"),
+        (4, "duplicate serialized key"),
     ] {
         for err in [
             to_string(&Probe(mode)).unwrap_err(),
