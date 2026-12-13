@@ -254,3 +254,114 @@ fn reopened_leaf_mutations_preserve_neighbors() {
         ));
     }
 }
+
+fn insertion(source: &str, key: &str, expected: &str) {
+    let value = Value::Bool(true);
+    assert_eq!(
+        insert_value(source, key, &value).unwrap(),
+        expected,
+        "{source:?}"
+    );
+    assert_eq!(
+        insert_value_segments(source, &[key], &value).unwrap(),
+        expected
+    );
+    assert_eq!(
+        parse(expected).unwrap().as_object().unwrap().get(key),
+        Some(&value)
+    );
+    #[cfg(feature = "cabi")]
+    {
+        let path = serde_json::to_vec(&[key]).unwrap();
+        assert_eq!(
+            ktav::cabi::insert_value(source.as_bytes(), key.as_bytes(), b"true").unwrap(),
+            expected.as_bytes()
+        );
+        assert_eq!(
+            ktav::cabi::insert_value_segments(source.as_bytes(), &path, b"true").unwrap(),
+            expected.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn explicit_root_unicode_at_eof_and_reversible_edits() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for (member, indent) in [(String::new(), "    "), (format!("  x: 1{eol}"), "  ")] {
+                for tail in ["a", "ц", "雪", "😀"] {
+                    let prefix = format!("{bom}{{{eol}{member}");
+                    let suffix = format!("}}{eol}## }} {tail}");
+                    let src = format!("{prefix}{suffix}");
+                    let out = format!("{prefix}{indent}雪: true{eol}{suffix}");
+                    insertion(&src, "雪", &out);
+                    let renamed = rename_key(&out, "雪", "😀").unwrap();
+                    assert_eq!(renamed, format!("{prefix}{indent}😀: true{eol}{suffix}"));
+                    assert_eq!(rename_key_segments(&renamed, &["😀"], "雪").unwrap(), out);
+                    assert_eq!(edit_value(&out, "雪", &Value::Bool(true)).unwrap(), out);
+                    removal(&out, "雪", &["雪"], &src);
+                }
+            }
+        }
+    }
+    insertion(
+        "{\r\n  x: 1\n}\r## 雪",
+        "y",
+        "{\r\n  x: 1\n  y: true\r}\r## 雪",
+    );
+}
+
+#[test]
+fn root_closer_accepts_all_spec_whitespace() {
+    for cp in (9..=13)
+        .chain([32, 0x85, 0xa0, 0x1680])
+        .chain(0x2000..=0x200a)
+        .chain([0x2028, 0x2029, 0x202f, 0x205f, 0x3000])
+    {
+        let ws = char::from_u32(cp).unwrap();
+        let eol = if ws == '\r' { "\r" } else { "\n" };
+        insertion(
+            &format!("{{{eol}}}{ws}"),
+            "k",
+            &format!("{{{eol}    k: true{eol}}}{ws}"),
+        );
+    }
+}
+
+#[test]
+fn leading_bom_in_first_key_is_data() {
+    insertion("", "\u{feff}name", "\"\u{feff}name\": true");
+    insertion("", "\u{feff}", "\"\u{feff}\": true");
+    insertion("\u{feff}", "\u{feff}name", "\u{feff}\n\u{feff}name: true");
+}
+
+#[test]
+fn removing_first_item_rechecks_root_dispatch() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for tail in ["", eol] {
+                for (next, promoted) in [
+                    ("a: b", ":: a: b"),
+                    ("a:: b", ":: a:: b"),
+                    (":: a: b", ":: a: b"),
+                    ("http://example", "http://example"),
+                ] {
+                    let src = format!("{bom}apple{eol}## keep{eol}  {next}{tail}");
+                    let out = format!("{bom}## keep{eol}  {promoted}{tail}");
+                    removal(&src, "00", &["0"], &out);
+                }
+                for next in ["{}", "[]", "{a: 1}", "[1, 2]", "{\na: 1\n}", "[\n1\n]"] {
+                    let next = next.replace('\n', eol);
+                    let src =
+                        format!("{bom}apple{eol}## keep{eol}{next}{eol}end{eol}## tail{tail}");
+                    let out =
+                        format!("{bom}[{eol}## keep{eol}{next}{eol}end{eol}]{eol}## tail{tail}");
+                    removal(&src, "0", &["0"], &out);
+                }
+            }
+        }
+    }
+    removal("apple\n\u{feff}name", "0", &["0"], ":: \u{feff}name");
+    removal("apple\n[1]", "0", &["0"], "[\n[1]\n]");
+    removal("apple\n{\nx: 1\n}", "0", &["0"], "[\n{\nx: 1\n}\n]");
+}

@@ -435,3 +435,106 @@ fn a_key_without_its_value_is_not_a_complete_map() {
     }
     reject::<KeyOnly>("{a: [1, 2]}");
 }
+
+struct MapProbe<const MODE: u8>;
+impl<'de, const MODE: u8> Deserialize<'de> for MapProbe<MODE> {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        de.deserialize_map(Self)
+    }
+}
+impl<'de, const MODE: u8> serde::de::Visitor<'de> for MapProbe<MODE> {
+    type Value = Self;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("map")
+    }
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self, M::Error> {
+        use serde::de::IgnoredAny;
+        match MODE {
+            0 => {}
+            1 => {
+                let _ = map.next_value::<IgnoredAny>()?;
+            }
+            2 => {
+                let _ = map.next_key::<String>()?;
+                let _ = map.next_key::<String>()?;
+            }
+            _ => {
+                for remaining in [2, 1] {
+                    if let Some(n) = map.size_hint() {
+                        assert_eq!(n, remaining);
+                    }
+                    assert!(map.next_entry::<String, IgnoredAny>()?.is_some());
+                }
+                if let Some(n) = map.size_hint() {
+                    assert_eq!(n, 0);
+                }
+                assert!(map.next_key::<String>()?.is_none());
+                assert!(map.next_key::<String>()?.is_none());
+            }
+        }
+        Ok(self)
+    }
+}
+
+#[test]
+fn map_protocol_and_nested_closers() {
+    reject::<MapProbe<0>>("{a: 1}");
+    reject::<MapProbe<1>>("{a: 1}");
+    reject::<MapProbe<2>>("{a: 1}");
+    #[derive(Deserialize)]
+    enum Nested {
+        Data(MapProbe<3>),
+    }
+    type Batch = (MapProbe<0>, Nested, bool);
+    let src = "[{}, {Data: {a: [1], b: {x: 2}}}, true]";
+    for result in [
+        from_str::<Batch>(src),
+        from_value::<Batch>(parse(src).unwrap()),
+    ] {
+        assert!(matches!(
+            result,
+            Ok((MapProbe, Nested::Data(MapProbe), true))
+        ));
+    }
+}
+
+#[test]
+fn raw_numeric_coercions_match_rust_parsing() {
+    for token in [
+        "+0",
+        "-0",
+        "0001",
+        "+",
+        "-",
+        "18446744073709551616",
+        "-9223372036854775809",
+        "1e-45",
+        "1e-324",
+        "3.4028235e38",
+        "1.7976931348623157e308",
+        "1e400",
+        "１２",
+    ] {
+        let src = format!("value:: {token}");
+        macro_rules! compare {
+            ($ty:ty, $convert:expr) => {{
+                let expected = token.parse::<$ty>().ok().map($convert);
+                for result in [
+                    from_str::<Field<$ty>>(&src),
+                    from_value::<Field<$ty>>(parse(&src).unwrap()),
+                ] {
+                    assert_eq!(
+                        result.ok().map(|field| field.value).map($convert),
+                        expected,
+                        "{token} {}",
+                        stringify!($ty)
+                    );
+                }
+            }};
+        }
+        compare!(i64, std::convert::identity);
+        compare!(u64, std::convert::identity);
+        compare!(f32, f32::to_bits);
+        compare!(f64, f64::to_bits);
+    }
+}

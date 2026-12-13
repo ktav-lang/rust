@@ -6,9 +6,7 @@
 //! (никогда не overwrite). После сплайса — layout-раскрытие inline
 //! при необходимости и семантическая верификация.
 
-use super::ops::{
-    line_end_with_eol, line_start, node_at, render_pair, unsupported, value_at, verify,
-};
+use super::ops::{line_start, node_at, render_pair, unsupported, value_at, verify};
 use super::tree::{self, Kind, Node, Slot};
 use super::{detect_eol, line_indent, PlanCtx, SlotKind};
 use crate::edit::EditError;
@@ -252,7 +250,7 @@ fn root_insert(
     if t.entries.is_empty() {
         // Пустой (в том числе комментарийный/BOM-only) документ.
         let pc = block_pair_ctx("", eol);
-        let pair = render_pair(key, replacement, &pc, false)?;
+        let pair = render_pair(key, replacement, &pc, text.is_empty())?;
         return Ok(eof_append(pair));
     }
     if root_explicit {
@@ -279,13 +277,12 @@ fn root_insert(
 /// документа; после неё бывают только комментарии).
 fn root_closer_line_start(text: &str) -> Option<usize> {
     let mut end = text.len();
-    while end > 0 {
-        let ls = line_start(text, end - 1);
-        let le = line_end_with_eol(text, ls);
-        if text[ls..le].trim_matches(crate::whitespace::is_ktav_whitespace) == "}" {
-            return Some(ls);
+    for line in text.rsplit(['\n', '\r']) {
+        let start = end - line.len();
+        if line.trim_matches(crate::whitespace::is_ktav_whitespace) == "}" {
+            return Some(start);
         }
-        end = ls;
+        end = start.checked_sub(1)?;
     }
     None
 }
