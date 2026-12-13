@@ -654,6 +654,64 @@ fn mutation_precision_and_traversal(lib: &libloading::Library) {
     assert_eq!(bytes, b"top: [\n  {}\n]\n");
 }
 
+fn root_edit_context(lib: &libloading::Library) {
+    for suffix in ["", "_segments"] {
+        let path = |key: &str| {
+            if suffix.is_empty() {
+                key.as_bytes().to_vec()
+            } else {
+                serde_json::to_vec(&[key]).unwrap()
+            }
+        };
+        let edit = |op: &str, src: &str, key: &str, arg: &str, expected: &str| {
+            let name = format!("ktav_{op}{suffix}");
+            let (rc, out, err) = call_edit(
+                lib,
+                name.as_bytes(),
+                src.as_bytes(),
+                &path(key),
+                arg.as_bytes(),
+            );
+            assert_eq!(rc, 0, "{name}: {err}");
+            assert_eq!(out, expected.as_bytes());
+        };
+        edit(
+            "insert_value",
+            "",
+            "\u{feff}x",
+            "true",
+            "\"\u{feff}x\": true",
+        );
+        let src = "{\n  a: 1\n}\n## 😀";
+        let inserted = "{\n  a: 1\n  雪: true\n}\n## 😀";
+        edit("insert_value", src, "雪", "true", inserted);
+        edit(
+            "edit_value",
+            inserted,
+            "雪",
+            "false",
+            &inserted.replace("true", "false"),
+        );
+        edit(
+            "rename_key",
+            inserted,
+            "雪",
+            "z",
+            &inserted.replace('雪', "z"),
+        );
+        let name = format!("ktav_remove_value{suffix}");
+        for (input, key, expected) in [
+            (inserted, "雪", src),
+            ("apple\na: b", "0", ":: a: b"),
+            ("apple\n[1]", "0", "[\n[1]\n]"),
+        ] {
+            let (rc, out, err) = call_remove(lib, name.as_bytes(), input.as_bytes(), &path(key));
+            assert_eq!(rc, 0, "{name}: {err}");
+            assert_eq!(out, expected.as_bytes());
+        }
+    }
+}
+
 #[test]
 fn loads_fixture_and_exercises_the_abi() {
     let path = build_fixture();
@@ -770,6 +828,7 @@ fn loads_fixture_and_exercises_the_abi() {
     assert_eq!(envelope["error"], "Message");
 
     // FFI boundary matrix для всех шести экспортов (sentinel out slots).
+    root_edit_context(&lib);
     mutation_ffi_boundary_matrix(&lib);
     // C-уровень: точность скаляров, precedence исходника, no-op witness,
     // разрешённый deep mixed array traversal.
@@ -803,6 +862,15 @@ fn loads_fixture_and_exercises_the_abi() {
     assert!(!out.is_empty());
     let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(parsed["port"], serde_json::json!({"$i": "8080"}));
+
+    for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
+        let (rc, out, err) = call(&lib, name, b"cfg.$i:: 42");
+        assert_eq!(rc, 1);
+        assert!(out.is_empty());
+        let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(envelope["error"], "Message");
+        assert!(err.contains("reserved numeric tag"));
+    }
 
     // Error path: the nine-key envelope, exact category and line.
     let (rc, out, err) = call(&lib, b"ktav_loads", b"anchor: ok\nport:8080\n");

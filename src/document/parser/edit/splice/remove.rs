@@ -96,6 +96,12 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
     if matches_expected(&result, &expected) {
         return Ok(result);
     }
+    // Новая первая строка может сменить тип корня при повторном разборе.
+    if let Kind::Array(items) = &root.kind {
+        if parents.is_empty() && !root_explicit && !root.inline && parse_index(last)? == 0 {
+            return promote_first_item(text, &items[1..], from, to, result, &expected);
+        }
+    }
     // Восстанавливаем физический dotted-префикс, даже если reopen снял слот предка.
     let (colon, end) = match slot {
         Slot::Pair { colon, body } => (colon as usize, body.1 as usize),
@@ -125,6 +131,27 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
     result.push_str(": {}");
     result.push_str(&text[end..]);
     verify(&result, &expected)?;
+    Ok(result)
+}
+
+fn promote_first_item(
+    text: &str,
+    items: &[Node],
+    from: usize,
+    to: usize,
+    mut result: String,
+    expected: &Value,
+) -> Result<String, EditError> {
+    // Для строки достаточно raw-маркера перед исходным телом.
+    if let Some(first) = items.first() {
+        if let (Kind::Scalar, Some(Slot::Item { start, .. })) = (&first.kind, first.slot()) {
+            result.insert_str(start as usize - (to - from), ":: ");
+            verify(&result, expected)?;
+            return Ok(result);
+        }
+    }
+    super::wrap_root_array(text, items, from, &mut result)?;
+    verify(&result, expected)?;
     Ok(result)
 }
 

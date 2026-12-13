@@ -492,6 +492,14 @@ impl<'de, 'e, 'c> MapAccess<'de> for EventMap<'de, 'e, 'c> {
 
     #[inline(always)]
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value> {
+        if matches!(
+            self.cursor.peek(),
+            None | Some(Event::Key(_) | Event::EndObject)
+        ) {
+            return Err(<Error as de::Error>::custom(
+                "next_value called without a key",
+            ));
+        }
         seed.deserialize(EventDeserializer::new(self.cursor))
     }
 }
