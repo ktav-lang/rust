@@ -418,21 +418,18 @@ fn fixed_maps_consume_only_their_own_closer() {
 #[test]
 fn a_key_without_its_value_is_not_a_complete_map() {
     struct KeyOnly;
+    impl<'de> serde::de::Visitor<'de> for KeyOnly {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a key")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self, M::Error> {
+            let _ = map.next_key::<String>()?;
+            Ok(self)
+        }
+    }
     impl<'de> Deserialize<'de> for KeyOnly {
         fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
-            impl<'de> serde::de::Visitor<'de> for KeyOnly {
-                type Value = Self;
-                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                    f.write_str("a key")
-                }
-                fn visit_map<M: serde::de::MapAccess<'de>>(
-                    self,
-                    mut map: M,
-                ) -> Result<Self, M::Error> {
-                    let _ = map.next_key::<String>()?;
-                    Ok(self)
-                }
-            }
             de.deserialize_map(KeyOnly)
         }
     }
