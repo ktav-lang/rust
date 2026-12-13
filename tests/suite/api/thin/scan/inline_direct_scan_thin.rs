@@ -279,6 +279,53 @@ fn inline_root_stream_and_orphan() {
 }
 
 #[test]
+fn depth_limit_counts_containers_not_scalar_leaves() {
+    for shape in ["object", "array", "mixed"] {
+        for depth in [0, 1, 2, 127, 128, 129] {
+            let mut body = String::from("1");
+            let mut path = vec!["k"];
+            for level in (0..depth).rev() {
+                let object = shape == "object" || (shape == "mixed" && level % 2 == 0);
+                body = if object {
+                    format!("{{a: {body}}}")
+                } else {
+                    format!("[{body}]")
+                };
+                path.insert(1, if object { "a" } else { "0" });
+            }
+            let src = format!("k: {body}");
+            if depth <= 128 {
+                let value = ktav::parse(&src).unwrap();
+                assert_eq!(ktav::parse_strict(&src).unwrap(), value);
+                collect(&src).unwrap();
+                let formatted = ktav::format_str(&src).unwrap();
+                assert_eq!(ktav::parse(&formatted).unwrap(), value);
+                let edited =
+                    ktav::edit::edit_value_segments(&src, &path, &ktav::Value::Integer("2".into()))
+                        .unwrap();
+                assert_eq!(edited, src.replace('1', "2"));
+            } else {
+                for error in [
+                    ktav::parse(&src).unwrap_err(),
+                    ktav::parse_strict(&src).unwrap_err(),
+                    collect(&src).unwrap_err(),
+                    ktav::format_str(&src).unwrap_err(),
+                ] {
+                    assert!(
+                        matches!(error, Error::Structured(ErrorKind::MalformedInlineCompound { ref detail, .. }) if detail == "nesting depth exceeds limit (128)"),
+                        "{shape} {depth}: {error:?}"
+                    );
+                }
+                assert!(matches!(
+                    ktav::edit::edit_value_segments(&src, &path, &ktav::Value::Null),
+                    Err(ktav::edit::EditError::Unsupported { .. })
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn deep_inline_matches_owned_error_exactly() {
     let src = format!("k: {}1{}", "{a: ".repeat(129), "}".repeat(129));
     let thin = collect(&src).unwrap_err();

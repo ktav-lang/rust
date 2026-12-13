@@ -34,6 +34,43 @@ fn pair_body<'t>(root: &Node, t: &'t str, path: &[&str]) -> &'t str {
     body_of(descend(root, path), t)
 }
 
+#[test]
+fn invalid_structure_never_builds_a_partial_edit_tree() {
+    for source in [
+        "a: 1\na: 2",
+        "a: 1\na.b: 2",
+        "a: 1\nmissing",
+        "a: 1\n\"unclosed: 2",
+        "a: [\n1",
+        "a: (\ntext",
+        "[\n1",
+        "{\na: 1",
+        "a: 1\n]",
+        "}",
+        "{a: 1}\nb: 2",
+    ] {
+        assert!(crate::parse(source).is_err(), "{source:?}");
+        assert!(build(source).is_err(), "{source:?}");
+    }
+}
+
+#[test]
+fn reopened_object_retains_only_its_physical_inline_range() {
+    let source = "\u{feff}## до\r\nroot: {a: {b: 1}, a.c: 2}\r\nroot.d: 3";
+    let root = build(source).unwrap();
+    for (path, expected) in [
+        (&["root"][..], "{a: {b: 1}, a.c: 2}"),
+        (&["root", "a"][..], "{b: 1}"),
+    ] {
+        let node = descend(&root, path);
+        assert!(node.slot().is_none());
+        let (start, end) = node.inline_range.unwrap();
+        assert_eq!(&source[start as usize..end as usize], expected);
+    }
+    assert_eq!(pair_body(&root, source, &["root", "a", "c"]), "2");
+    assert_eq!(pair_body(&root, source, &["root", "d"]), "3");
+}
+
 // 1. Отступ перед парой: база офсетов — начало trimmed, не raw.
 #[test]
 fn indented_pair_body() {

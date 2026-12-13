@@ -21,6 +21,19 @@ impl ValueDeserializer {
         Self { value }
     }
 
+    fn visit_array<'de, V: Visitor<'de>>(items: Vec<Value>, visitor: V) -> Result<V::Value> {
+        let mut seq = SeqDe {
+            iter: items.into_iter(),
+        };
+        let value = visitor.visit_seq(&mut seq)?;
+        if seq.iter.len() != 0 {
+            return Err(<Error as de::Error>::custom(
+                "unexpected trailing array elements",
+            ));
+        }
+        Ok(value)
+    }
+
     fn parse_scalar<T: FromStr>(s: &str, type_name: &str) -> Result<T> {
         s.parse::<T>().map_err(|_| {
             <Error as de::Error>::custom(format!("failed to parse '{}' as {}", s, type_name))
@@ -74,9 +87,7 @@ impl<'de> Deserializer<'de> for ValueDeserializer {
                 }
             }
             Value::String(s) => visitor.visit_string(s.into_string()),
-            Value::Array(items) => visitor.visit_seq(SeqDe {
-                iter: items.into_iter(),
-            }),
+            Value::Array(items) => Self::visit_array(items, visitor),
             Value::Object(obj) => visitor.visit_map(MapDe::new(obj)),
         }
     }
@@ -255,9 +266,7 @@ impl<'de> Deserializer<'de> for ValueDeserializer {
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         match self.value {
-            Value::Array(items) => visitor.visit_seq(SeqDe {
-                iter: items.into_iter(),
-            }),
+            Value::Array(items) => Self::visit_array(items, visitor),
             other => Err(<Error as de::Error>::custom(format!(
                 "expected an array, got {}",
                 describe(&other)

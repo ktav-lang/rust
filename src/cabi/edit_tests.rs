@@ -125,6 +125,34 @@ fn edit_error_codes_and_path_offsets_do_not_invent_source_positions() {
 }
 
 #[test]
+fn invalid_wire_and_key_never_claim_source_coordinates() {
+    let src = b"a: 1";
+    for payload in [
+        br#"{"$f":"invalid"}"#.as_slice(),
+        br#"{"$f":"1"}"#,
+        br#"{"$f":null}"#,
+        br#"{"$i":[]}"#,
+        br#"{"$i":false}"#,
+    ] {
+        for result in [
+            edit_value(src, b"a", payload),
+            insert_value_segments(src, br#"["b"]"#, payload),
+        ] {
+            let env = error(result.unwrap_err(), "Message");
+            assert!(env["span"].is_null() && env["line"].is_null());
+        }
+    }
+    for result in [
+        rename_key(src, b"a", &[0xff]),
+        rename_key_segments(src, br#"["a"]"#, &[0xff]),
+    ] {
+        let env = error(result.unwrap_err(), "Message");
+        assert!(env["message"].as_str().unwrap().contains("new key"));
+        assert!(env["span"].is_null());
+    }
+}
+
+#[test]
 fn transport_errors_are_message_envelopes() {
     for path in [b"not json".as_slice(), b"[0]", b"[null]", b"{}"] {
         error(

@@ -92,6 +92,58 @@ fn expect_err(src: &str, want: &Want) {
     }
 }
 
+#[test]
+fn malformed_escape_ranges_cover_original_bytes_in_every_text_parser() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for (bad, tail) in [
+            (r"\t", "bar}"),
+            (r"\😀", "}"),
+            (r"\я", "}"),
+            ("\\", ""),
+            (r"\u", ""),
+            (r"\u12", ""),
+            (r"\u00xz", "}"),
+            (r"\uD800", "}"),
+            (r"\uDC00", "}"),
+            (r"\uDBFF", r"A}"),
+            (r"\u123😀", "}"),
+        ] {
+            let prefix = format!("\u{feff}ok: 1{eol}cfg: {{a: 你好😀");
+            let source = format!("{prefix}{bad}{tail}");
+            let expected = Span::new(prefix.len() as u32, (prefix.len() + bad.len()) as u32);
+            for error in [
+                parse(&source).unwrap_err(),
+                parse_strict(&source).unwrap_err(),
+                ktav::format_str(&source).unwrap_err(),
+                parse_events(&source, |_| {}).unwrap_err(),
+                from_str::<serde_json::Value>(&source).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(
+                        &error,
+                        Error::Structured(ErrorKind::BadEscapeSequence { .. })
+                    ),
+                    "{source:?}: {error:?}"
+                );
+                assert_eq!(error.line(), Some(2));
+                assert_eq!(error.span(), Some(expected), "{source:?}");
+                assert_eq!(expected.slice(&source), Some(bad));
+            }
+        }
+    }
+    for valid in [
+        r"\u0009",
+        r"\uD7FF",
+        r"\uE000",
+        r"\uD800\uDC00",
+        r"\uDBFF\uDFFF",
+    ] {
+        let source = format!("cfg: {{a: x{valid}y}}");
+        parse(&source).unwrap();
+        parse_events(&source, |_| {}).unwrap();
+    }
+}
+
 fn expect_bad_escape_span(src: &str, expected: &str, occurrence: usize) {
     let start = src.match_indices(expected).nth(occurrence).unwrap().0;
     let bad_span = Span::new(start as u32, (start + expected.len()) as u32);
