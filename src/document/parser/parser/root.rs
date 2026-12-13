@@ -83,6 +83,7 @@ fn diagnose_root_inline(
     strict: bool,
 ) -> Result<RootResult, Error> {
     let mut bounds_pairs = Vec::new();
+    let source_start = span.end.saturating_sub(trimmed.len() as u32);
     match inline::scan_inline_closer_with_bounds(
         trimmed,
         open,
@@ -103,11 +104,11 @@ fn diagnose_root_inline(
             // `{}` / `[]` (empty inner → default value), so no separate
             // empty shortcut is needed.
             if open == b'{' {
-                let bounds = inline::InlineBounds::over(trimmed, &bounds_pairs);
+                let bounds = inline::InlineBounds::over_at(trimmed, source_start, &bounds_pairs);
                 let value = inline::parse_inline_object(trimmed, line_num, span, strict, bounds)?;
                 Ok(RootResult::InlineObject(value))
             } else {
-                let bounds = inline::InlineBounds::over(trimmed, &bounds_pairs);
+                let bounds = inline::InlineBounds::over_at(trimmed, source_start, &bounds_pairs);
                 let value = inline::parse_inline_array(trimmed, line_num, span, strict, bounds)?;
                 Ok(RootResult::InlineArray(value))
             }

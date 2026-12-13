@@ -146,15 +146,21 @@ impl<'a, 'b, C: ScanCfg> Scanner<'a, 'b, C> {
                         // happens later in `process_escapes`). `prev`
                         // becomes `\\` so an escaped `:` never forms a
                         // `::` raw marker (R5-F4).
-                        match scan_escape(bytes, i) {
-                            Err(seq) => {
+                        match scan_escape(input, i) {
+                            Err(err) => {
+                                // The scanned body is a suffix of the trimmed source span.
+                                let source_start =
+                                    self.span.end.saturating_sub(input.len() as u32) + i as u32;
                                 break ScanStop::BadEscape(Error::Structured(
                                     ErrorKind::BadEscapeSequence {
                                         line: self.line_num as u32,
-                                        span: self.span,
-                                        sequence: seq,
+                                        span: Span::new(
+                                            source_start,
+                                            source_start + err.len as u32,
+                                        ),
+                                        sequence: err.sequence,
                                     },
-                                ))
+                                ));
                             }
                             Ok(esc) => {
                                 // A recognized escape in value

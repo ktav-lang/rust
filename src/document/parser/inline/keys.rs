@@ -6,7 +6,7 @@ use crate::error::{Error, Span};
 use crate::whitespace::{inline_whitespace_ascii, is_inline_whitespace};
 use memchr::memchr2;
 
-use super::escapes::process_escapes;
+use super::escapes::process_escapes_at;
 
 #[cfg(test)]
 use super::ix_probe;
@@ -440,14 +440,22 @@ pub(crate) fn quoted_span_end(bytes: &[u8], open_idx: usize) -> Option<usize> {
 /// Returns a borrowed slice when there is no escape at all: a quoted
 /// segment with no `\` in its interior borrows the interior slice, and
 /// a bare segment with no `\` borrows the input as-is — no allocation.
-/// Any `\` decodes via [`process_escapes`] and yields an owned String,
+/// Any `\` decodes via [`process_escapes_at`] and yields an owned String,
 /// including `\.`/`\:`, which decode to literal `.`/`:` that are NOT
 /// separators. Errors with `BadEscapeSequence` on an unknown `\X`;
-/// identical escape table to [`process_escapes`].
+/// identical escape table to [`process_escapes_at`].
 pub(crate) fn decode_key_segment<'a>(
     input: &'a str,
     line_num: usize,
     span: Span,
+) -> Result<Cow<'a, str>, Error> {
+    decode_key_segment_at(input, line_num, span.start)
+}
+
+pub(crate) fn decode_key_segment_at<'a>(
+    input: &'a str,
+    line_num: usize,
+    source_start: u32,
 ) -> Result<Cow<'a, str>, Error> {
     // Quoted segment (spec 0.7 § 5.3.3): strip the outer delimiter pair,
     // decode the interior only. Callers must have validated the segment
@@ -460,12 +468,12 @@ pub(crate) fn decode_key_segment<'a>(
             if !interior.as_bytes().contains(&b'\\') {
                 return Ok(Cow::Borrowed(interior));
             }
-            return process_escapes(interior, line_num, span);
+            return process_escapes_at(interior, line_num, source_start + 1);
         }
     }
     // Bare segment path (unchanged)
     if !input.as_bytes().contains(&b'\\') {
         return Ok(Cow::Borrowed(input));
     }
-    process_escapes(input, line_num, span)
+    process_escapes_at(input, line_num, source_start)
 }

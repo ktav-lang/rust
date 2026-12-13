@@ -183,6 +183,7 @@ fn dispatch_inline_compound(
     strict: bool,
 ) -> Result<ValueStart, Error> {
     let mut bounds_pairs = Vec::new();
+    let source_start = span.end.saturating_sub(trimmed.len() as u32);
     match inline::scan_inline_closer_with_bounds(
         trimmed,
         open,
@@ -199,7 +200,7 @@ fn dispatch_inline_compound(
             }))
         }
         inline::InlineCloserScan::Found(idx) if idx == trimmed.len() - 1 => {
-            let bounds = inline::InlineBounds::over(trimmed, &bounds_pairs);
+            let bounds = inline::InlineBounds::over_at(trimmed, source_start, &bounds_pairs);
             let value = if open == b'{' {
                 inline::parse_inline_object(trimmed, line_num, span, strict, bounds)?
             } else {

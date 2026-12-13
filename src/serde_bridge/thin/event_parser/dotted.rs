@@ -84,7 +84,9 @@ impl<'a> EventParser<'a> {
                     }));
                 }
             }
-            let decoded = self.decode_key_in_arena(trimmed, line_num, key_span)?;
+            let start = key_span.start + (trimmed.as_ptr() as usize - key.as_ptr() as usize) as u32;
+            let segment_span = Span::new(start, start + trimmed.len() as u32);
+            let decoded = self.decode_key_in_arena(trimmed, line_num, segment_span)?;
             decoded_segments.push(decoded);
         }
 

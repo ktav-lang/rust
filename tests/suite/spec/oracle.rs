@@ -11,18 +11,8 @@ pub(crate) fn ktav_to_json(v: &Value) -> JsonValue {
         Value::Null => JsonValue::Null,
         Value::Bool(b) => JsonValue::Bool(*b),
         Value::String(s) => JsonValue::String(s.to_string()),
-        Value::Integer(s) => {
-            // Under 0.5.0, Integer stores canonical base-10 decimal.
-            let n = JsonNumber::from_string_unchecked(s.to_string());
-            JsonValue::Number(n)
-        }
-        Value::Float(s) => {
-            // Under 0.5.0, Float stores canonical form via ryu.
-            // ryu may output forms like "0.5" which are valid JSON numbers.
-            let text = s.to_string();
-            let n = JsonNumber::from_string_unchecked(text);
-            JsonValue::Number(n)
-        }
+        // Both canonical forms are JSON numbers. Keep arbitrary precision.
+        Value::Integer(s) | Value::Float(s) => json_number(s.as_str()),
         Value::Array(items) => JsonValue::Array(items.iter().map(ktav_to_json).collect()),
         Value::Object(obj) => {
             let mut map = JsonMap::new();
@@ -116,9 +106,15 @@ fn json_floats_equal(x: &str, y: &str) -> bool {
     }
 }
 
+fn json_number(token: &str) -> JsonValue {
+    JsonValue::Number(token.parse::<JsonNumber>().expect("valid JSON number"))
+}
+
 #[test]
 pub(crate) fn json_eq_ordered_number_semantics() {
-    let n = |s: &str| JsonValue::Number(JsonNumber::from_string_unchecked(s.to_string()));
+    let n = json_number;
+    let large = "184467440737095516161234567890";
+    assert_eq!(n(large).to_string(), large);
 
     // Kind is respected in both directions (review finding F5).
     assert!(json_eq_ordered(&n("1"), &n("1")));
