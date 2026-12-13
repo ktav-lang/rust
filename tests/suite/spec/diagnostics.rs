@@ -75,13 +75,38 @@ fn check_error(fixture: &InvalidFixture, error: &Error, source: Option<&str>) {
     );
 }
 
+fn diagnostic_fixtures(root: &std::path::Path) -> Vec<InvalidFixture> {
+    let mut fixtures = collect_invalid_fixtures(root);
+    // В закреплённом корпусе 0.9 эта фикстура пока проверяет только код.
+    let escape = fixtures
+        .iter_mut()
+        .find(|f| f.path.ends_with("bad_escape/escape_t_not_recognised.ktav"))
+        .expect("missing editor regression fixture");
+    assert_eq!(escape.expected, "BadEscapeSequence");
+    assert_eq!(&escape.bytes[12..14], br"\t");
+    if let Some(location) = &escape.location {
+        assert_eq!(
+            (location.line, location.start, location.end),
+            (1, 12, Some(14))
+        );
+    } else {
+        escape.location = Some(super::support::ExpectedLocation {
+            line: 1,
+            start: 12,
+            end: Some(14),
+            minimum_end: None,
+        });
+    }
+    fixtures
+}
+
 #[test]
 fn source_diagnostics_match_versioned_fixture_oracles() {
     let Some(root) = resolve_spec_root() else {
         eprintln!("skipping diagnostics: spec corpus unavailable outside required CI");
         return;
     };
-    let fixtures = collect_invalid_fixtures(&root);
+    let fixtures = diagnostic_fixtures(&root);
     let mut checked = 0;
     for fixture in fixtures.iter().filter(|fixture| fixture.location.is_some()) {
         checked += 1;
@@ -131,7 +156,7 @@ fn source_cabi_diagnostics_match_same_fixture_oracles() {
         |source| ktav::cabi::rename_key(source, b"target", b"other"),
         |source| ktav::cabi::rename_key_segments(source, br#"["target"]"#, b"other"),
     ];
-    let fixtures = collect_invalid_fixtures(&root);
+    let fixtures = diagnostic_fixtures(&root);
     let mut checked = 0;
     for fixture in fixtures.iter().filter(|fixture| fixture.location.is_some()) {
         checked += 1;

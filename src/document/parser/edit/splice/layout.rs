@@ -99,7 +99,7 @@ fn inline_owner<S: AsRef<str>>(
     let mut node = root;
     if root.inline {
         return root
-            .root_range
+            .inline_range
             .map(|(start, end)| (start as usize, end as usize))
             .map(Some)
             .ok_or_else(|| unsupported("internal: inline root has no source range"));

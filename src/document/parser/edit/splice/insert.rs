@@ -311,7 +311,7 @@ fn inline_body_of<'s, S: AsRef<str>>(
     }
     if parent_segs.is_empty() && root.inline {
         return root
-            .root_range
+            .inline_range
             .map(|(a, b)| (a as usize, b as usize))
             .ok_or_else(|| unsupported("internal: inline root has no source range"))
             .map(Some);

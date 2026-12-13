@@ -27,10 +27,21 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
         crate::parse(text).map_err(|e| unsupported(&format!("source text does not parse: {e}")))?;
     // Цель обязана существовать семантически.
     super::lookup_value(&original, segments).ok_or(EditError::NotFound)?;
-    let (root, _) = tree::build_with_meta(text)
+    let (root, root_explicit) = tree::build_with_meta(text)
         .map_err(|e| unsupported(&format!("source text does not parse: {e}")))?;
     let node = node_at(&root, segments)?;
-    let (from, to, stripped_lead) = removal_range(text, &root, segments, node)?;
+    let slot = node.slot().ok_or_else(|| unsupported(
+        "target is a noncontiguous value (dotted-key/reopen intermediate); no lossless removal range exists",
+    ))?;
+    let inline = if node.inline {
+        Some(inline_range(text, &root, segments, slot)?)
+    } else {
+        None
+    };
+    let (from, to, stripped_lead) = match &inline {
+        Some(range) => (range.cut.start, range.cut.end, false),
+        None => removal_range(text, slot),
+    };
     // Комментарии внутри удаляемого диапазона (вне multiline-данных
     // поддерева) терялись бы — typed отказ до сплайса.
     if matches!(node.kind, Kind::Object(_) | Kind::Array(_)) {
@@ -63,6 +74,45 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
             a.remove(idx);
         }
         _ => return Err(EditError::NotFound),
+    }
+    // Пустой документ — Object. Сохраняем тип неявного массива и внешние байты.
+    if parents.is_empty()
+        && !root_explicit
+        && !root.inline
+        && matches!(&expected, Value::Array(items) if items.is_empty())
+    {
+        let (start, end) = match slot {
+            Slot::Item { start, body } => (start, body.1),
+            Slot::Block { start, end, .. } => (start, end),
+            Slot::Pair { .. } => return Err(unsupported("unexpected array slot")),
+        };
+        let mut result = text.to_owned();
+        result.replace_range(start as usize..end as usize, "[]");
+        verify(&result, &expected)?;
+        return Ok(result);
+    }
+    // При reopen пустой предок уже может иметь собственное определение.
+    let mut result = text.to_owned();
+    result.replace_range(from..to, "");
+    if matches_expected(&result, &expected) {
+        return Ok(result);
+    }
+    if let Some(range) = inline {
+        // Восстанавливаем только dotted-префикс пары, не поглощая запятую.
+        let Slot::Pair { colon, .. } = slot else {
+            return Err(unsupported("cannot preserve inline array after removal"));
+        };
+        let key = &text[range.part.start..colon as usize];
+        let parts = crate::parser::inline::split_key_path(key);
+        if parts.len() < 2 {
+            return Err(unsupported("cannot preserve inline object after removal"));
+        }
+        let last = parts[parts.len() - 1];
+        let prefix = key[..key.len() - last.len() - 1].trim_end_matches(is_ktav_whitespace);
+        let mut retained = text.to_owned();
+        retained.replace_range(range.part, &format!("{prefix}: {{}}"));
+        verify(&retained, &expected)?;
+        return Ok(retained);
     }
     // Материализация опустевшей цепочки dotted-предков: без неё
     // удаление единственного `a.b: 1` стёрло бы самого предка `a`,
@@ -144,23 +194,9 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
             }
         }
     }
-    // Сначала чистое вырезание: если явное определение пустого предка
-    // уже остаётся в документе (reopen-случай `a: {}` + `a.y: 1`),
-    // материализация продублировала бы строку.
-    let cut = |rep: Option<&str>| {
-        let extra = rep.map_or(0, str::len);
-        let mut r = String::with_capacity(text.len() - (to - from) + extra);
-        r.push_str(&text[..from]);
-        if let Some(rep) = rep {
-            r.push_str(rep);
-        }
-        r.push_str(&text[to..]);
-        r
-    };
-    if matches_expected(&cut(None), &expected) {
-        return Ok(cut(None));
+    if let Some(rep) = materialized {
+        result.insert_str(from, &rep);
     }
-    let result = cut(materialized.as_deref());
     verify(&result, &expected)?;
     Ok(result)
 }
@@ -172,22 +208,7 @@ fn matches_expected(candidate: &str, expected: &Value) -> bool {
 }
 
 /// Диапазон удаления: [from, to) в исходнике.
-fn removal_range<S: AsRef<str>>(
-    text: &str,
-    root: &Node,
-    segments: &[S],
-    node: &Node,
-) -> Result<(usize, usize, bool), EditError> {
-    let slot = node.slot().ok_or_else(|| {
-        unsupported(
-            "target is a noncontiguous value (dotted-key/reopen intermediate); \
-             no lossless removal range exists",
-        )
-    })?;
-    // Физически inline-цель: удаляем сегмент внутри inline-родителя.
-    if node.inline {
-        return inline_range(text, root, segments, slot).map(|(f, t)| (f, t, false));
-    }
+fn removal_range(text: &str, slot: Slot) -> (usize, usize, bool) {
     let (anchor, end) = match slot {
         Slot::Pair { colon, body } => (colon as usize, body.1 as usize),
         Slot::Item { start, body } => (start as usize, body.1 as usize),
@@ -215,7 +236,12 @@ fn removal_range<S: AsRef<str>>(
             stripped_lead = true;
         }
     }
-    Ok((from, to, stripped_lead))
+    (from, to, stripped_lead)
+}
+
+struct InlineRemoval {
+    part: std::ops::Range<usize>,
+    cut: std::ops::Range<usize>,
 }
 
 /// Диапазон сегмента inline-родителя с соседней запятой; единственный
@@ -225,7 +251,7 @@ fn inline_range<S: AsRef<str>>(
     root: &Node,
     segments: &[S],
     slot: Slot,
-) -> Result<(usize, usize), EditError> {
+) -> Result<InlineRemoval, EditError> {
     let anchor = match slot {
         Slot::Pair { colon, .. } => colon as usize,
         Slot::Item { start, .. } => start as usize,
@@ -233,7 +259,20 @@ fn inline_range<S: AsRef<str>>(
             return Err(unsupported("internal: inline block target"));
         }
     };
-    let (p0, p1) = parent_inline_body(text, root, segments)?;
+    // Синтетические dotted-узлы не имеют скобок. Нужен ближайший
+    // физический контейнер, действительно содержащий эту пару.
+    let mut parent = root;
+    let mut owner = root.inline_range;
+    for segment in &segments[..segments.len() - 1] {
+        parent = node_at(parent, std::slice::from_ref(segment))?;
+        if let Some((start, end)) = parent.inline_range {
+            if (start as usize..end as usize).contains(&anchor) {
+                owner = Some((start, end));
+            }
+        }
+    }
+    let (start, end) = owner.ok_or_else(|| unsupported("missing physical inline parent"))?;
+    let (p0, p1) = (start as usize, end as usize);
     let body = text
         .get(p0..p1)
         .ok_or_else(|| unsupported("internal: invalid inline parent range"))?;
@@ -266,41 +305,13 @@ fn inline_range<S: AsRef<str>>(
         .iter()
         .position(|&(s, e)| s <= anchor && anchor < e)
         .ok_or_else(|| unsupported("internal: target segment not found in inline parent"))?;
-    if spans.len() == 1 {
-        return Ok((p0 + 1, p1 - 1));
-    }
-    if pos + 1 < spans.len() {
-        // Сегмент + следующая запятая (и пробелы до следующего).
-        Ok((spans[pos].0, spans[pos + 1].0))
+    let part = spans[pos].0..spans[pos].1;
+    let cut = if spans.len() == 1 {
+        p0 + 1..p1 - 1
+    } else if pos + 1 < spans.len() {
+        part.start..spans[pos + 1].0
     } else {
-        // Последний сегмент: предыдущая запятая (после предыдущего).
-        Ok((spans[pos - 1].1, spans[pos].1))
-    }
-}
-
-/// Inline-тело родителя цели: слот с braces либо inline-корень.
-fn parent_inline_body<S: AsRef<str>>(
-    _text: &str,
-    root: &Node,
-    segments: &[S],
-) -> Result<(usize, usize), EditError> {
-    let (_, parents) = segments.split_last().ok_or(EditError::NotFound)?;
-    let parent = node_at(root, parents)?;
-    if let Some(slot) = parent.slot() {
-        match slot {
-            Slot::Pair { body, .. } | Slot::Item { body, .. } => {
-                return Ok((body.0 as usize, body.1 as usize))
-            }
-            Slot::Block { .. } => {
-                return Err(unsupported("internal: inline target in block parent"));
-            }
-        }
-    }
-    if parents.is_empty() && root.inline {
-        let (start, end) = root
-            .root_range
-            .ok_or_else(|| unsupported("internal: inline root has no source range"))?;
-        return Ok((start as usize, end as usize));
-    }
-    Err(unsupported("internal: inline target without inline parent"))
+        spans[pos - 1].1..part.end
+    };
+    Ok(InlineRemoval { part, cut })
 }
