@@ -57,6 +57,29 @@ fn implicit_array_last_item_preserves_type_and_trivia() {
 }
 
 #[test]
+fn block_items_keep_their_neighbors_and_line_endings() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for body in [
+            "{}",
+            "[]",
+            "[\n1\n]",
+            "(\n text\n)",
+            "((\ntext\n))",
+            "{\nx: 1\n}",
+        ] {
+            let source = format!("a: [\n## before\n{body}\n## after\nend\n]\n").replace('\n', eol);
+            let expected = "a: [\n## before\n## after\nend\n]\n".replace('\n', eol);
+            removal(&source, "a.0", &["a", "0"], &expected);
+        }
+        for body in ["(\n text\n)", "((\ntext\n))"] {
+            let source = format!("## head\n{body}\n## tail").replace('\n', eol);
+            let expected = "## head\n[]\n## tail".replace('\n', eol);
+            removal(&source, "0", &["0"], &expected);
+        }
+    }
+}
+
+#[test]
 fn dotted_inline_removal_uses_physical_owner() {
     for (source, expected) in [
         ("cfg: {a.b: 1, other: 2}", "cfg: {a: {}, other: 2}"),

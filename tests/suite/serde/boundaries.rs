@@ -182,6 +182,138 @@ fn scalar_types_and_invalid_coercions() {
 }
 
 #[test]
+fn typed_map_keys_preserve_full_width_and_reject_invalid_text() {
+    macro_rules! keys {
+        ($($ty:ty),+) => {$(
+            let map = BTreeMap::from([(<$ty>::MIN, true), (<$ty>::MAX, false)]);
+            document(&map);
+            reject::<BTreeMap<$ty, bool>>("{invalid: true}");
+        )+};
+    }
+    keys!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
+    document(&BTreeMap::from([('雪', 1), ('😀', 2)]));
+    document(&BTreeMap::from([
+        (true, "yes".to_owned()),
+        (false, "no".to_owned()),
+    ]));
+    reject::<BTreeMap<char, bool>>("{ab: true}");
+    reject::<BTreeMap<bool, bool>>("{ab: true}");
+}
+
+struct Entry<K>(K);
+impl<K: Serialize> Serialize for Entry<K> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(&self.0, &true)?;
+        map.end()
+    }
+}
+
+#[test]
+fn composite_keys_are_not_silently_stringified() {
+    fn invalid<T: Serialize>(key: T) {
+        let entry = Entry(key);
+        assert!(to_value(&entry).is_err());
+        assert!(to_string(&entry).is_err());
+    }
+    invalid(Empty);
+    invalid(());
+    invalid(None::<u8>);
+    invalid(Bytes(&[1]));
+    invalid(vec![1, 2]);
+    invalid((1, 2));
+    invalid(Pair(1, true));
+    invalid(Field { value: 1 });
+    invalid(BTreeMap::from([(1, true)]));
+    invalid(Choice::Point(1, 2));
+    invalid(Choice::Count(7));
+    invalid(Choice::Named {
+        name: "x".into(),
+        enabled: false,
+    });
+}
+
+struct Bytes<'a>(&'a [u8]);
+impl Serialize for Bytes<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(self.0)
+    }
+}
+
+#[test]
+fn serialized_bytes_are_integer_arrays_even_when_empty() {
+    for bytes in [&[][..], &[0, 127, 128, 255][..]] {
+        let values = [Bytes(bytes), Bytes(bytes)];
+        let expected = vec![bytes.to_vec(), bytes.to_vec()];
+        assert_eq!(
+            from_str::<Vec<Vec<u8>>>(&to_string(&values).unwrap()).unwrap(),
+            expected
+        );
+        assert_eq!(to_value(&values).unwrap(), to_value(&expected).unwrap());
+        let object = Field {
+            value: Bytes(bytes),
+        };
+        let decoded: Field<Vec<u8>> = from_str(&to_string(&object).unwrap()).unwrap();
+        assert_eq!(decoded.value, bytes);
+        assert!(to_string(&Bytes(bytes)).is_err());
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Utf8Bytes<const OWNED: bool>(Vec<u8>);
+impl<'de, const OWNED: bool> Deserialize<'de> for Utf8Bytes<OWNED> {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct Reader;
+        impl serde::de::Visitor<'_> for Reader {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("UTF-8 bytes")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, value: &[u8]) -> Result<Vec<u8>, E> {
+                Ok(value.to_vec())
+            }
+        }
+        if OWNED {
+            de.deserialize_byte_buf(Reader).map(Self)
+        } else {
+            de.deserialize_bytes(Reader).map(Self)
+        }
+    }
+}
+
+#[test]
+fn string_bytes_are_utf8_and_non_strings_are_rejected() {
+    fn check<const OWNED: bool>() {
+        let src = "value: 你好😀";
+        let expected = Field {
+            value: Utf8Bytes::<OWNED>("你好😀".as_bytes().to_vec()),
+        };
+        assert_eq!(from_str::<Field<Utf8Bytes<OWNED>>>(src).unwrap(), expected);
+        assert_eq!(
+            from_value::<Field<Utf8Bytes<OWNED>>>(parse(src).unwrap()).unwrap(),
+            expected
+        );
+        reject::<Utf8Bytes<OWNED>>("42");
+        reject::<Utf8Bytes<OWNED>>("[1, 2]");
+    }
+    check::<true>();
+    check::<false>();
+}
+
+#[test]
+fn ignored_subtrees_do_not_swallow_following_fields() {
+    let text = "before: {a: [true, null, {b: [1, 2]}]}\nflag: false\nvalue: 42\nafter: [[], {}]";
+    let tree = parse(text).unwrap();
+    let expected = Field { value: 42u32 };
+    assert_eq!(from_value::<Field<u32>>(tree.clone()).unwrap(), expected);
+    assert_eq!(from_str::<Field<u32>>(text).unwrap(), expected);
+    let json = serde_json::json!({"before":{"a":[true,null,{"b":[1,2]}]},"flag":false,"value":42,"after":[[],{}]});
+    assert_eq!(from_value::<serde_json::Value>(tree).unwrap(), json);
+    assert_eq!(from_str::<serde_json::Value>(text).unwrap(), json);
+}
+
+#[test]
 fn scalar_roots_fail_with_the_documented_reason() {
     fn scalar<T: Serialize>(v: T) {
         assert!(matches!(
