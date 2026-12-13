@@ -67,25 +67,45 @@ pub(crate) enum InlineBody {
 #[derive(Clone, Copy)]
 pub(crate) struct InlineBounds<'a> {
     pub(in crate::document::parser::inline) origin: usize, // address of the top body's first byte (coordinate origin)
+    pub(in crate::document::parser::inline) source_start: u32, // absolute byte offset of `origin`
     pairs: &'a [(usize, usize)],
 }
 
 impl<'a> InlineBounds<'a> {
-    /// Empty bounds whose coordinate origin is `input` itself (gate
-    /// scans and find: they never consult, and `input_off` becomes 0).
+    /// Empty bounds whose coordinate origin is `input` itself.
     pub(crate) fn for_input(input: &str) -> Self {
         InlineBounds {
             origin: input.as_ptr() as usize,
+            source_start: 0,
             pairs: &[],
         }
     }
 
     /// Bounds over `top`, offsets relative to `top`'s first byte.
     pub(crate) fn over<'b>(top: &str, pairs: &'b [(usize, usize)]) -> InlineBounds<'b> {
+        Self::over_at(top, 0, pairs)
+    }
+
+    pub(crate) fn over_at<'b>(
+        top: &str,
+        source_start: u32,
+        pairs: &'b [(usize, usize)],
+    ) -> InlineBounds<'b> {
         InlineBounds {
             origin: top.as_ptr() as usize,
+            source_start,
             pairs,
         }
+    }
+
+    /// Absolute source byte offset for a slice descending from this root.
+    pub(crate) fn source_offset(&self, s: &str) -> u32 {
+        self.source_start + (s.as_ptr() as usize - self.origin) as u32
+    }
+
+    pub(crate) fn source_span(&self, input: &str) -> Span {
+        let start = self.source_offset(input);
+        Span::new(start, start + input.len() as u32)
     }
 
     /// If `s`'s first byte opens a recorded span whose closer lies

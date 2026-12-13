@@ -10,9 +10,9 @@ use crate::parser::classify::{
     fast_plain_decimal_i64, has_redundant_leading_zero, is_float_literal, lossy_scalar,
     try_parse_integer,
 };
-use crate::parser::insert::insert_value;
+use crate::parser::insert::insert_value_at;
 
-use super::escapes::process_escapes;
+use super::escapes::process_escapes_at;
 use super::keys::has_quote_bytes;
 use super::scan::split::{
     find_matching_close, find_unescaped_colon_inline, malformed, malformed_closer_not_at_end,
@@ -146,6 +146,7 @@ fn parse_inline_object_inner(
         // Trim the key (each segment individually per section 4)
         // Inline view trim: LF/CR cannot occur (§ 3.2-pre-split line).
         let key = raw_key.trim_matches(is_inline_whitespace);
+        let key_source_start = bounds.source_offset(key);
         if key.is_empty() {
             return Err(Error::Structured(ErrorKind::EmptyKey {
                 line: line_num as u32,
@@ -158,11 +159,8 @@ fn parse_inline_object_inner(
             // Raw `::` — value is a String after escape processing + trim
             // Inline view trim: LF/CR cannot occur (§ 3.2-pre-split line;
             // `\n` escapes are two raw chars, not a raw LF byte).
-            let processed = process_escapes(
-                value_body.trim_matches(is_inline_whitespace),
-                line_num,
-                span,
-            )?;
+            let body = value_body.trim_matches(is_inline_whitespace);
+            let processed = process_escapes_at(body, line_num, bounds.source_offset(body))?;
             Value::String(processed.into_owned().into())
         } else {
             // Plain `:` — parse inline value
@@ -172,7 +170,7 @@ fn parse_inline_object_inner(
         };
 
         // Use insert_value for dotted key expansion
-        insert_value(&mut map, key, value, line_num, span)?;
+        insert_value_at(&mut map, key, value, line_num, span, key_source_start)?;
     }
 
     Ok(Value::Object(map))
@@ -287,7 +285,13 @@ fn parse_inline_value_raw(
             Some(idx) => Some(idx),
             None => match find_matching_close(trimmed, b'{', b'}') {
                 Some(close) => Some(close),
-                None => match scan_inline_closer(trimmed, b'{', b'}', line_num, span) {
+                None => match scan_inline_closer(
+                    trimmed,
+                    b'{',
+                    b'}',
+                    line_num,
+                    bounds.source_span(trimmed),
+                ) {
                     InlineCloserScan::Found(idx) => Some(idx),
                     InlineCloserScan::NotFound => None,
                     InlineCloserScan::BadEscape(err) => return Err(err),
@@ -335,7 +339,13 @@ fn parse_inline_value_raw(
             Some(idx) => Some(idx),
             None => match find_matching_close(trimmed, b'[', b']') {
                 Some(close) => Some(close),
-                None => match scan_inline_closer(trimmed, b'[', b']', line_num, span) {
+                None => match scan_inline_closer(
+                    trimmed,
+                    b'[',
+                    b']',
+                    line_num,
+                    bounds.source_span(trimmed),
+                ) {
                     InlineCloserScan::Found(idx) => Some(idx),
                     InlineCloserScan::NotFound => None,
                     InlineCloserScan::BadEscape(err) => return Err(err),
@@ -387,7 +397,7 @@ fn parse_inline_value_raw(
     // form, so an owned return means at least one recognised escape was
     // decoded. (Scanning the DECODED bytes for `\` would be wrong:
     // `\u0074` decodes to `t` with no backslash left.)
-    let processed = process_escapes(trimmed, line_num, span)?;
+    let processed = process_escapes_at(trimmed, line_num, bounds.source_offset(trimmed))?;
 
     if matches!(&processed, Cow::Owned(_)) {
         return Ok(Value::String(processed.into_owned().into()));

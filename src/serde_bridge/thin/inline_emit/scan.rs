@@ -5,10 +5,10 @@ use bumpalo::Bump;
 use crate::error::{Error, ErrorKind, Span};
 use crate::parser::inline::{
     find_matching_close, find_unescaped_colon_inline, has_quote_bytes, malformed_closer_not_at_end,
-    process_escapes, scan_inline_closer, scan_inline_closer_with_bounds, split_top_level,
+    process_escapes_at, scan_inline_closer, scan_inline_closer_with_bounds, split_top_level,
     InlineBody, InlineBounds, InlineCloserScan, MAX_INLINE_DEPTH,
 };
-use crate::parser::insert::insert_value;
+use crate::parser::insert::insert_value_at;
 use crate::whitespace::is_inline_whitespace;
 
 use super::super::{Event, EventSink};
@@ -43,6 +43,7 @@ pub(crate) fn scan_inline_events<'a, S: EventSink<'a>>(
         (b'[', b']')
     };
     let mut bounds_pairs = Vec::new();
+    let source_start = span.end.saturating_sub(body.len() as u32);
     match scan_inline_closer_with_bounds(body, open, close, line_num, span, &mut bounds_pairs) {
         InlineCloserScan::BadEscape(err) => return Err(err),
         InlineCloserScan::NotFound => {
@@ -56,7 +57,7 @@ pub(crate) fn scan_inline_events<'a, S: EventSink<'a>>(
         }
         InlineCloserScan::Found(_) => {}
     }
-    let bounds = InlineBounds::over(body, &bounds_pairs);
+    let bounds = InlineBounds::over_at(body, source_start, &bounds_pairs);
     // R10-F1, corrected R11-F1: quote presence is computed ONCE over
     // the root body and threaded down. The soundness argument is
     // ASYMMETRIC: every nested slice is a substring of this body, so
@@ -182,6 +183,7 @@ fn scan_inline_object<'a>(
 
         // Inline view trim: LF/CR cannot occur (§ 3.2-pre-split line).
         let key = raw_key.trim_matches(is_inline_whitespace);
+        let key_source_start = bounds.source_offset(key);
         if key.is_empty() {
             return Err(Error::Structured(ErrorKind::EmptyKey {
                 line: line_num as u32,
@@ -193,17 +195,14 @@ fn scan_inline_object<'a>(
             // Inline view trim: value_body holds raw source chars from a
             // § 3.2-pre-split line (escape sequences like `\n` are two
             // raw chars, not a raw LF byte), so LF/CR cannot occur.
-            let processed = process_escapes(
-                value_body.trim_matches(is_inline_whitespace),
-                line_num,
-                span,
-            )?;
+            let body = value_body.trim_matches(is_inline_whitespace);
+            let processed = process_escapes_at(body, line_num, bounds.source_offset(body))?;
             Node::Leaf(Event::Str(cow_to_bump(processed, bump)))
         } else {
             scan_inline_value(value_body, line_num, span, depth, bump, bounds, has_quotes)?
         };
 
-        insert_value(&mut map, key, node, line_num, span)?;
+        insert_value_at(&mut map, key, node, line_num, span, key_source_start)?;
     }
 
     Ok(Node::Object(map))
@@ -279,7 +278,7 @@ fn scan_inline_array_into<'a>(
         // straight into THIS buffer, so the child never materializes
         // a block for the parent to copy.
         if trimmed.starts_with('[') {
-            match find_inline_compound_close(trimmed, b'[', b']', line_num, span, bounds)? {
+            match find_inline_compound_close(trimmed, b'[', b']', line_num, bounds)? {
                 // § 6.11: the matching closer is the last byte.
                 Some(idx) if idx == trimmed.len() - 1 => {
                     scan_inline_array_into(
@@ -359,14 +358,19 @@ fn find_inline_compound_close(
     open: u8,
     close: u8,
     line_num: usize,
-    span: Span,
     bounds: InlineBounds<'_>,
 ) -> Result<Option<usize>, Error> {
     match bounds.known_closer(trimmed) {
         Some(idx) => Ok(Some(idx)),
         None => match find_matching_close(trimmed, open, close) {
             Some(close) => Ok(Some(close)),
-            None => match scan_inline_closer(trimmed, open, close, line_num, span) {
+            None => match scan_inline_closer(
+                trimmed,
+                open,
+                close,
+                line_num,
+                bounds.source_span(trimmed),
+            ) {
                 InlineCloserScan::Found(idx) => Ok(Some(idx)),
                 InlineCloserScan::NotFound => Ok(None),
                 InlineCloserScan::BadEscape(err) => Err(err),
@@ -400,7 +404,7 @@ fn scan_inline_value_trimmed<'a>(
         } else {
             (b'[', b']')
         };
-        return match find_inline_compound_close(trimmed, open, close, line_num, span, bounds)? {
+        return match find_inline_compound_close(trimmed, open, close, line_num, bounds)? {
             // § 6.11: the matching closer is the last byte.
             Some(idx) if idx == trimmed.len() - 1 => {
                 let inner = &trimmed[1..trimmed.len() - 1];
@@ -451,7 +455,7 @@ fn scan_inline_value_trimmed<'a>(
 
     // A recognised escape anywhere forces String (rule 15); the decoded
     // body is never re-classified. Borrowed ⇒ no escape ⇒ classify.
-    let processed = process_escapes(trimmed, line_num, span)?;
+    let processed = process_escapes_at(trimmed, line_num, bounds.source_offset(trimmed))?;
     match processed {
         Cow::Owned(s) => Ok(Node::Leaf(Event::Str(bump.alloc_str(&s)))),
         Cow::Borrowed(b) => classify_inline_scalar(b, line_num, span, bump),

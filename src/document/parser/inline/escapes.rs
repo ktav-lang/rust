@@ -32,14 +32,25 @@ impl RecognisedEscape {
     }
 }
 
+pub(super) struct EscapeError {
+    pub(super) sequence: String,
+    /// Number of original source bytes belonging to the malformed escape.
+    pub(super) len: usize,
+}
+
 /// Scan one escape sequence. Returns the offending sequence text (the
-/// exact `BadEscapeSequence` payload) on any unrecognised or malformed
-/// form; the recognised table and every error string are identical to
-/// `process_escapes`' decode — this is the single source of both.
-pub(super) fn scan_escape(bytes: &[u8], i: usize) -> Result<RecognisedEscape, String> {
+/// exact `BadEscapeSequence` payload) and source-byte length on any
+/// unrecognised or malformed form; the recognised table and every error
+/// string are identical to `process_escapes`' decode — this is the single
+/// source of both.
+pub(super) fn scan_escape(input: &str, i: usize) -> Result<RecognisedEscape, EscapeError> {
+    let bytes = input.as_bytes();
     if i + 1 >= bytes.len() {
         // Backslash at end of line
-        return Err("\\<end-of-line>".to_string());
+        return Err(EscapeError {
+            sequence: "\\<end-of-line>".to_string(),
+            len: 1,
+        });
     }
     let next = bytes[i + 1];
     let simple = match next {
@@ -65,7 +76,7 @@ pub(super) fn scan_escape(bytes: &[u8], i: usize) -> Result<RecognisedEscape, St
         // `\uXXXX`: exactly four ASCII hex digits (spec 0.7 § 3.7.1).
         // Validate up-front so nothing is consumed on a malformed escape.
         if i + 6 > bytes.len() || !bytes[i + 2..i + 6].iter().all(|b| b.is_ascii_hexdigit()) {
-            return Err(render_malformed_unicode_escape(bytes, i));
+            return Err(malformed_escape(input, i));
         }
         // All-ASCII validated slice: `from_utf8` cannot fail.
         let hex = std::str::from_utf8(&bytes[i + 2..i + 6]).unwrap();
@@ -89,11 +100,11 @@ pub(super) fn scan_escape(bytes: &[u8], i: usize) -> Result<RecognisedEscape, St
             }
             // Lone high surrogate (end of input, non-`\u` text, malformed
             // second escape, or non-low value).
-            return Err(render_malformed_unicode_escape(bytes, i));
+            return Err(malformed_escape(input, i));
         }
         if (0xDC00..=0xDFFF).contains(&value) {
             // Lone low surrogate.
-            return Err(render_malformed_unicode_escape(bytes, i));
+            return Err(malformed_escape(input, i));
         }
         // Ordinary BMP code point.
         let ch = char::from_u32(value).expect("BMP non-surrogate value");
@@ -101,9 +112,20 @@ pub(super) fn scan_escape(bytes: &[u8], i: usize) -> Result<RecognisedEscape, St
     }
     // Invalid escape
     if next < 0x80 {
-        Err(format!("\\{}", next as char))
+        Err(EscapeError {
+            sequence: format!("\\{}", next as char),
+            len: 2,
+        })
     } else {
-        Err(format!("\\<0x{:02X}>", next))
+        let scalar_len = input[i + 1..]
+            .chars()
+            .next()
+            .expect("byte index is within input")
+            .len_utf8();
+        Err(EscapeError {
+            sequence: format!("\\<0x{:02X}>", next),
+            len: 1 + scalar_len,
+        })
     }
 }
 
@@ -127,6 +149,16 @@ pub(crate) fn process_escapes<'a>(
     line_num: usize,
     span: Span,
 ) -> Result<Cow<'a, str>, Error> {
+    process_escapes_at(input, line_num, span.start)
+}
+
+/// Decode escapes while anchoring diagnostics at the input slice's actual
+/// absolute source byte offset.
+pub(crate) fn process_escapes_at<'a>(
+    input: &'a str,
+    line_num: usize,
+    source_start: u32,
+) -> Result<Cow<'a, str>, Error> {
     // Fast path: if no backslash, the input is already clean — return it
     // borrowed, no allocation at all.
     if !input.as_bytes().contains(&b'\\') {
@@ -139,12 +171,15 @@ pub(crate) fn process_escapes<'a>(
 
     while i < bytes.len() {
         if bytes[i] == b'\\' {
-            let esc = match scan_escape(bytes, i) {
-                Err(sequence) => {
+            let esc = match scan_escape(input, i) {
+                Err(err) => {
                     return Err(Error::Structured(ErrorKind::BadEscapeSequence {
                         line: line_num as u32,
-                        span,
-                        sequence,
+                        span: Span::new(
+                            source_start + i as u32,
+                            source_start + (i + err.len) as u32,
+                        ),
+                        sequence: err.sequence,
                     }));
                 }
                 Ok(esc) => esc,
@@ -165,6 +200,19 @@ pub(crate) fn process_escapes<'a>(
     }
 
     Ok(Cow::Owned(out))
+}
+
+fn malformed_escape(input: &str, i: usize) -> EscapeError {
+    let bytes = input.as_bytes();
+    // Keep the byte-oriented payload, but never bisect a UTF-8 scalar.
+    let mut end = (i + 6).min(bytes.len());
+    while !input.is_char_boundary(end) {
+        end += 1;
+    }
+    EscapeError {
+        sequence: render_malformed_unicode_escape(bytes, i),
+        len: end - i,
+    }
 }
 
 /// Render a malformed `\u` escape for the error payload: `\u` followed

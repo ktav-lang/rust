@@ -20,7 +20,7 @@
 use ktav::error::ErrorKind;
 use ktav::thin::{parse_events, ParseEvent};
 use ktav::value::ObjectMap;
-use ktav::{from_str, parse, parse_strict, Error, Value};
+use ktav::{from_str, parse, parse_strict, Error, Span, Value};
 
 fn s(v: &str) -> Value {
     Value::String(v.into())
@@ -92,7 +92,45 @@ fn expect_err(src: &str, want: &Want) {
     }
 }
 
-// --- R7-F1 repro family (§ 5.8.5 mid-scalar opener + § 5.3.3 quoted key) ---
+fn expect_bad_escape_span(src: &str, expected: &str, occurrence: usize) {
+    let start = src.match_indices(expected).nth(occurrence).unwrap().0;
+    let bad_span = Span::new(start as u32, (start + expected.len()) as u32);
+
+    for (api, err) in [
+        ("parse", parse(src).unwrap_err()),
+        ("strict", parse_strict(src).unwrap_err()),
+        ("from_str", from_str::<serde_json::Value>(src).unwrap_err()),
+    ] {
+        match &err {
+            Error::Structured(ErrorKind::BadEscapeSequence { span, sequence, .. }) => {
+                assert_eq!(*span, bad_span, "{api}({src:?}) exact source bytes");
+                assert_eq!(span.slice(src), Some(expected), "{api}({src:?}) span slice");
+                assert_eq!(sequence, expected, "{api}({src:?}) escape payload");
+            }
+            other => panic!("{api}({src:?}) expected BadEscapeSequence, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn bad_escape_span_is_exact_for_nested_repeated_non_ascii_bom_and_crlf_sources() {
+    expect_bad_escape_span(r"cfg: {a: foo\\tbar, b: foo\tbar}", r"\t", 1);
+    expect_bad_escape_span(r#"cfg: {a."bad\q": 1}"#, r"\q", 0);
+    expect_bad_escape_span(r#"a."bad\q": 1"#, r"\q", 0);
+    expect_bad_escape_span("cfg: {a: foo\\tbar}", "\\t", 0);
+    expect_bad_escape_span("{outer: [{a: prefix\\q, b: prefix\\q}]}", "\\q", 0);
+    // Offsets are UTF-8 bytes, and a single leading BOM remains in source coordinates.
+    expect_bad_escape_span("🎉: {a: café\\q}", "\\q", 0);
+    expect_bad_escape_span("\u{FEFF}cfg: {a: café\\q}", "\\q", 0);
+    let src = r"cfg: {a: \u123🎉}";
+    let Error::Structured(ErrorKind::BadEscapeSequence { span, .. }) = parse(src).unwrap_err()
+    else {
+        panic!("expected a malformed unicode escape");
+    };
+    assert_eq!(span.slice(src), Some(r"\u123🎉"));
+    // First line anchors this as an Object; CRLF contributes two source bytes.
+    expect_bad_escape_span("anchor: ok\r\ncfg: {a: foo\\q}\r\n", "\\q", 0);
+}
 
 #[test]
 fn repro_root_array_wrapped() {

@@ -16,7 +16,7 @@ use crate::value::{ObjectMap, Value};
 use crate::whitespace::is_inline_whitespace;
 
 use super::validate::{check_key, KeyValidity};
-use crate::parser::inline::{decode_key_segment, key_is_single_segment, split_key_path};
+use crate::parser::inline::{decode_key_segment_at, key_is_single_segment, split_key_path};
 
 /// How the § 6.3 outcome tables observe a stored value's shape. The
 /// labels are the same kind strings the old free `kind_label` produced
@@ -135,6 +135,17 @@ pub(crate) fn insert_value<'k, T: InsertTable<'k>>(
     line_num: usize,
     span: Span,
 ) -> Result<(), Error> {
+    insert_value_at(table, path, value, line_num, span, span.start)
+}
+
+pub(crate) fn insert_value_at<'k, T: InsertTable<'k>>(
+    table: &mut T,
+    path: &'k str,
+    value: T::Value,
+    line_num: usize,
+    span: Span,
+    source_start: u32,
+) -> Result<(), Error> {
     // Fast path: non-dotted key (no UNescaped `.`) — the vast majority
     // of inserts. A single `entry()` call collapses the old
     // `contains_key` + `insert` into one hash lookup.
@@ -169,7 +180,9 @@ pub(crate) fn insert_value<'k, T: InsertTable<'k>>(
                 }));
             }
         }
-        let decoded = decode_key_segment(trimmed_key, line_num, span)?;
+        let key_source_start =
+            source_start + (trimmed_key.as_ptr() as usize - path.as_ptr() as usize) as u32;
+        let decoded = decode_key_segment_at(trimmed_key, line_num, key_source_start)?;
         return match table.insert_leaf(decoded, value) {
             Err((existing, value)) => {
                 let new_label = value.kind_label();
@@ -194,7 +207,7 @@ pub(crate) fn insert_value<'k, T: InsertTable<'k>>(
             Ok(()) => Ok(()),
         };
     }
-    insert_dotted(table, path, value, line_num, span)
+    insert_dotted(table, path, value, line_num, span, source_start)
 }
 
 fn insert_dotted<'k, T: InsertTable<'k>>(
@@ -203,6 +216,7 @@ fn insert_dotted<'k, T: InsertTable<'k>>(
     value: T::Value,
     line_num: usize,
     span: Span,
+    source_start: u32,
 ) -> Result<(), Error> {
     let segments = split_key_path(full_path);
     let n = segments.len();
@@ -235,7 +249,9 @@ fn insert_dotted<'k, T: InsertTable<'k>>(
                 }));
             }
         }
-        let decoded = decode_key_segment(trimmed, line_num, span)?;
+        let key_source_start =
+            source_start + (trimmed.as_ptr() as usize - full_path.as_ptr() as usize) as u32;
+        let decoded = decode_key_segment_at(trimmed, line_num, key_source_start)?;
         let is_leaf = idx + 1 == n;
         if !is_leaf {
             table = table.descend(decoded).map_err(|()| {
