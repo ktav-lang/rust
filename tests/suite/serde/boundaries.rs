@@ -659,20 +659,23 @@ fn enum_names_in_root_pair_and_array_positions() {
             }
         }
     }
-    fn check(v: impl Serialize, empty_key: bool) {
+    fn check(v: impl Serialize, empty_path: Option<&[&str]>) {
         let tree = to_value(&v).unwrap();
         let direct = to_string(&v);
         let owned = ktav::render::render(&tree);
-        for result in [direct, owned] {
-            if empty_key {
-                assert!(
-                    matches!(
-                        result,
-                        Err(Error::Unrepresentable(ReasonCode::EmptyKeyName))
-                    ),
-                    "{result:?}"
-                );
-            } else {
+        if let Some(expected) = empty_path {
+            assert_eq!(
+                direct.unwrap_err().reason_code(),
+                Some(ReasonCode::EmptyKeyName)
+            );
+            let err = owned.unwrap_err();
+            assert_eq!(err.reason_code(), Some(ReasonCode::EmptyKeyName));
+            assert!(
+                matches!(&err, Error::UnrepresentableAt { path, .. } if path.as_slice() == expected),
+                "{err:?}"
+            );
+        } else {
+            for result in [direct, owned] {
                 assert_eq!(parse(&result.unwrap()).unwrap(), tree);
             }
         }
@@ -692,10 +695,15 @@ fn enum_names_in_root_pair_and_array_positions() {
         for mode in 0..=4 {
             let v = Named(name, mode);
             let empty_key = name.is_empty() && mode != 0;
-            check(Field { value: &v }, empty_key);
-            check([&v], empty_key);
+            let path: &[&str] = if mode == 4 {
+                &["value", "V", ""]
+            } else {
+                &["value", ""]
+            };
+            check(Field { value: &v }, empty_key.then_some(path));
+            check([&v], empty_key.then_some(&path[1..]));
             match mode {
-                2 => check(&v, empty_key),
+                2 => check(&v, empty_key.then_some(&[""])),
                 0 => assert!(matches!(
                     to_string(&v),
                     Err(Error::Unrepresentable(ReasonCode::ScalarRoot))
