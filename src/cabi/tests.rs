@@ -93,6 +93,41 @@ mod tests {
     }
 
     #[test]
+    fn reserved_wire_keys_never_silently_change_types() {
+        for (tag, payload) in [
+            ("$i", "42"),
+            ("$f", "1.25"),
+            ("$serde_json::private::Number", "42"),
+        ] {
+            for src in [
+                format!("\"{tag}\":: {payload}"),
+                format!("cfg.\"{tag}\":: {payload}"),
+                format!("[{{\"{tag}\": false}}]"),
+            ] {
+                assert!(crate::parse(&src).is_ok(), "{src}");
+                for err in [loads(src.as_bytes()), loads_strict(src.as_bytes())] {
+                    let envelope = envelope_json(&err.unwrap_err());
+                    assert_eq!(envelope["error"], "Message");
+                    assert!(envelope["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("reserved numeric tag"));
+                }
+            }
+            for src in [
+                format!("\"{tag}\":: {payload}\nkeep: true"),
+                format!("keep: true\n\"{tag}\":: {payload}"),
+            ] {
+                let wire = loads(src.as_bytes()).unwrap();
+                assert_eq!(loads_strict(src.as_bytes()).unwrap(), wire);
+                assert_eq!(loads(&dumps(&wire).unwrap()).unwrap(), wire);
+            }
+        }
+        let wire = br#"{"cfg":[{"$i":"42"},{"$f":"1.25"}]}"#;
+        assert_eq!(loads(&dumps(wire).unwrap()).unwrap(), wire);
+    }
+
+    #[test]
     fn loads_reports_envelope_on_parse_error() {
         let err = loads(b"anchor: ok\nport:8080\n").unwrap_err();
         let v = envelope_json(&err);

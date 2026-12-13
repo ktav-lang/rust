@@ -365,3 +365,123 @@ fn removing_first_item_rechecks_root_dispatch() {
     removal("apple\n[1]", "0", &["0"], "[\n[1]\n]");
     removal("apple\n{\nx: 1\n}", "0", &["0"], "[\n{\nx: 1\n}\n]");
 }
+
+fn replacement(source: &str, path: &str, value: &Value, wire: &str) -> String {
+    let parts: Vec<_> = path.split('.').collect();
+    let out = edit_value(source, path, value)
+        .unwrap_or_else(|err| panic!("{source:?} {path} -> {value:?}: {err:?}"));
+    assert_eq!(edit_value_segments(source, &parts, value).unwrap(), out);
+    #[cfg(feature = "cabi")]
+    {
+        let src = source.as_bytes();
+        let json = wire.as_bytes();
+        let segments = serde_json::to_vec(&parts).unwrap();
+        assert_eq!(
+            ktav::cabi::edit_value(src, path.as_bytes(), json).unwrap(),
+            out.as_bytes()
+        );
+        assert_eq!(
+            ktav::cabi::edit_value_segments(src, &segments, json).unwrap(),
+            out.as_bytes()
+        );
+    }
+    #[cfg(not(feature = "cabi"))]
+    let _ = wire;
+    out
+}
+
+#[test]
+fn edit_type_transitions_in_ten_contexts() {
+    let values = [
+        ("null", "null", Value::Null),
+        ("true", "true", Value::Bool(true)),
+        ("-7", r#"{"$i":"-7"}"#, Value::Integer("-7".into())),
+        ("1.25", r#"{"$f":"1.25"}"#, Value::Float("1.25".into())),
+        ("雪", r#""雪""#, Value::String("雪".into())),
+        ("[true]", "[true]", Value::Array(vec![Value::Bool(true)])),
+        ("{x: false}", r#"{"x":false}"#, parse("x: false").unwrap()),
+    ];
+    for (before, path, after) in [
+        ("k: ", "k", "\nkeep: ok"),
+        ("{\n  k: ", "k", "\n  keep: ok\n}"),
+        ("{k: ", "k", ", keep: ok}"),
+        ("[", "0", ", ok]"),
+        ("[\n  ", "0", "\n  ok\n]"),
+        ("start\n", "1", "\nok"),
+        ("cfg: [", "cfg.0", ", ok]"),
+        ("cfg: {k: ", "cfg.k", ", keep: ok}"),
+        ("cfg.k: ", "cfg.k", "\ncfg.keep: ok"),
+        ("cfg: {\n  k: ", "cfg.k", "\n}\ncfg.keep: ok"),
+    ] {
+        for (old, _, _) in &values {
+            let src = format!("{before}{old}{after}");
+            for (new, wire, value) in &values {
+                let out = replacement(&src, path, value, wire);
+                let expected = format!("{before}{new}{after}");
+                assert_eq!(
+                    parse(&out).unwrap(),
+                    parse(&expected).unwrap(),
+                    "{src:?} -> {out:?}"
+                );
+                assert!(out.starts_with(before) && out.ends_with(after), "{out:?}");
+                if old == new {
+                    assert_eq!(out, src);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn array_marker_requires_both_colons() {
+    for item in ["a:b", "a: b", "a:: b", "x:", ":: a:b"] {
+        let src = format!("[\n  {item}\n  keep\n]");
+        let out = replacement(&src, "0", &Value::Bool(true), "true");
+        let gap = if item.starts_with("::") { " " } else { "" };
+        assert_eq!(out, format!("[\n  {gap}true\n  keep\n]"));
+    }
+}
+
+#[test]
+fn first_implicit_item_can_become_a_container() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for (body, value) in [
+                ("{}", Value::Object(Default::default())),
+                ("[]", Value::Array(vec![])),
+            ] {
+                for tail in [
+                    String::new(),
+                    format!("{eol}## keep{eol}pear"),
+                    format!("{eol}[1]{eol}## tail{eol}"),
+                ] {
+                    let prefix = format!("{bom}## до{eol}");
+                    let src = format!("{prefix}  apple{tail}");
+                    let out = replacement(&src, "00", &value, body);
+                    let (items, suffix) =
+                        tail.split_at(tail.find(&format!("{eol}## tail")).unwrap_or(tail.len()));
+                    assert_eq!(out, format!("{prefix}[{eol}  {body}{items}{eol}]{suffix}"));
+                }
+            }
+        }
+    }
+    for item in [
+        "apple",
+        ":: true",
+        "42",
+        "null",
+        "false",
+        "1.5",
+        "(\n text\n)",
+    ] {
+        for body in ["{x: 1}", "[1, 2]"] {
+            let value = parse(body).unwrap();
+            let src = format!("{item}\npear");
+            let out = edit_value(&src, "0", &value).unwrap();
+            assert_eq!(
+                parse(&out).unwrap(),
+                Value::Array(vec![value, Value::String("pear".into())])
+            );
+        }
+    }
+}

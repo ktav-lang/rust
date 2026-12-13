@@ -145,7 +145,7 @@ pub(crate) fn apply<S: AsRef<str>>(
     let a = anchor as usize;
     // Все производные диапазоны валидируются .get() до срезов —
     // невалидная разметка даёт typed Err, а не bounds panic.
-    if text.get(a..b1).is_none() || b0 > b1 {
+    if text.get(a..b0).is_none() || text.get(b0..b1).is_none() {
         return Err(EditError::Unsupported {
             reason: "internal: invalid marker/body offsets".to_string(),
         });
@@ -158,7 +158,7 @@ pub(crate) fn apply<S: AsRef<str>>(
         SlotKind::Block => (false, "", ""),
         _ if inline_item => (false, "", ""),
         SlotKind::Pair | SlotKind::Item => {
-            let raw = text.as_bytes().get(a + 1) == Some(&b':');
+            let raw = text[a..b0].starts_with("::");
             let ws_raw = if raw {
                 text.get(a + 2..b0).ok_or_else(|| EditError::Unsupported {
                     reason: "internal: invalid raw marker range".to_string(),
@@ -330,7 +330,7 @@ pub(crate) fn apply<S: AsRef<str>>(
     result.push_str(plan.prefix[1]);
     result.push_str(plan.body.as_str());
     result.push_str(&text[b1..]);
-    let result = layout::adjust(
+    let mut result = layout::adjust(
         text,
         result,
         &root,
@@ -338,6 +338,13 @@ pub(crate) fn apply<S: AsRef<str>>(
         replacement,
         (from, b1, insertion_len),
     )?;
+
+    if ctx.root_first && matches!(replacement, Value::Array(_) | Value::Object(_)) {
+        let start = ops::line_start(text, a).max(crate::parser::leading_bom_len(text));
+        if let Kind::Array(items) = &root.kind {
+            wrap_root_array(text, items, start, &mut result)?;
+        }
+    }
 
     // Цель сравнивается отдельно; остальное дерево — с одинаковыми Null-слотами.
     let mut new_doc = crate::parse(&result).map_err(|e| EditError::Unsupported {
@@ -354,6 +361,29 @@ pub(crate) fn apply<S: AsRef<str>>(
         });
     }
     Ok(result)
+}
+
+fn wrap_root_array(
+    text: &str,
+    items: &[Node],
+    from: usize,
+    result: &mut String,
+) -> Result<(), EditError> {
+    // Контейнер остаётся элементом, а не становится корнем.
+    let end = match items.last().and_then(Node::slot) {
+        Some(Slot::Item { body, .. }) => body.1,
+        Some(Slot::Block { end, .. }) => end,
+        _ => return Err(ops::unsupported("missing final array item")),
+    } as usize;
+    let end = text[end..]
+        .find(['\r', '\n'])
+        .map_or(text.len(), |i| end + i);
+    let eol = detect_eol(text, from);
+    // Хвост после последнего элемента не меняется при правке первого.
+    let end = result.len() - (text.len() - end);
+    result.insert_str(end, &format!("{eol}]"));
+    result.insert_str(from, &format!("[{eol}"));
+    Ok(())
 }
 
 /// Маркерная зона ветки с неизменным маркером: " " на пустом теле
@@ -387,7 +417,7 @@ fn descend<'n, S: AsRef<str>>(
             }
             Kind::Array(_) => {
                 let idx = parse_index(seg)?;
-                root_first = container_is_root && !root_explicit && idx == 0;
+                root_first = container_is_root && !root_explicit && !root.inline && idx == 0;
                 cur.item(idx).ok_or(EditError::NotFound)?
             }
             Kind::Scalar => return Err(EditError::NotFound),

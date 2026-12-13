@@ -29,8 +29,10 @@ pub(super) fn wire_to_any_value(src: &[u8]) -> Result<Value, String> {
     wire.into_value().map_err(|e| message_envelope(e, ""))
 }
 
-pub(super) fn value_to_json(v: &Value) -> Json {
-    match v {
+const NUMBER_SENTINEL: &str = "$serde_json::private::Number";
+
+pub(super) fn value_to_json(v: &Value) -> Result<Json, String> {
+    Ok(match v {
         Value::Null => Json::Null,
         Value::Bool(b) => Json::Bool(*b),
         Value::Integer(s) => {
@@ -44,15 +46,21 @@ pub(super) fn value_to_json(v: &Value) -> Json {
             Json::Object(m)
         }
         Value::String(s) => Json::String(s.to_string()),
-        Value::Array(a) => Json::Array(a.iter().map(value_to_json).collect()),
+        Value::Array(a) => Json::Array(a.iter().map(value_to_json).collect::<Result<_, _>>()?),
         Value::Object(o) => {
             let mut m = JsonMap::new();
             for (k, val) in o {
-                m.insert(k.to_string(), value_to_json(val));
+                if o.len() == 1 && matches!(k.as_str(), "$i" | "$f" | NUMBER_SENTINEL) {
+                    return Err(message_envelope(
+                        format!("ambiguous C ABI object: sole key {k:?} is a reserved numeric tag"),
+                        "",
+                    ));
+                }
+                m.insert(k.to_string(), value_to_json(val)?);
             }
             Json::Object(m)
         }
-    }
+    })
 }
 
 /// A JSON wire value that understands both plain JSON values and the
@@ -240,7 +248,7 @@ impl<'de> Deserialize<'de> for WireValue {
                 // value being the number's exact source text. Recover the
                 // number so bare JSON numbers keep decoding losslessly;
                 // builds without the feature never hit this branch.
-                if second_key.is_none() && k1 == "$serde_json::private::Number" {
+                if second_key.is_none() && k1 == NUMBER_SENTINEL {
                     let payload = tagged_payload(&k1, v1)?;
                     return Ok(if looks_like_float(&payload) {
                         WireValue::Float(payload)

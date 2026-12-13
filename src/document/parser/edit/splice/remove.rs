@@ -150,18 +150,7 @@ fn promote_first_item(
             return Ok(result);
         }
     }
-    // Контейнер остаётся элементом, а не становится корнем.
-    let end = match items.last().and_then(Node::slot) {
-        Some(Slot::Item { body, .. }) => body.1,
-        Some(Slot::Block { end, .. }) => end,
-        _ => return Err(unsupported("missing final array item")),
-    } as usize;
-    let end = text[end..]
-        .find(['\r', '\n'])
-        .map_or(text.len(), |i| end + i);
-    let eol = super::detect_eol(text, from);
-    result.insert_str(end - (to - from), &format!("{eol}]"));
-    result.insert_str(from, &format!("[{eol}"));
+    super::wrap_root_array(text, items, from, &mut result)?;
     verify(&result, expected)?;
     Ok(result)
 }

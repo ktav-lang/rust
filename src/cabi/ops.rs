@@ -5,7 +5,7 @@ use super::wire::{value_to_json, wire_to_value};
 pub fn loads(src: &[u8]) -> Result<Vec<u8>, String> {
     let input = std::str::from_utf8(src).map_err(|e| not_utf8_envelope(src, e))?;
     let value = crate::parse(input).map_err(|err| envelope(&err, input))?;
-    let json = value_to_json(&value);
+    let json = value_to_json(&value)?;
     serde_json::to_vec(&json)
         .map_err(|err| message_envelope(format!("internal: encode JSON: {err}"), ""))
 }
@@ -15,7 +15,7 @@ pub fn loads(src: &[u8]) -> Result<Vec<u8>, String> {
 pub fn loads_strict(src: &[u8]) -> Result<Vec<u8>, String> {
     let input = std::str::from_utf8(src).map_err(|e| not_utf8_envelope(src, e))?;
     let value = crate::parse_strict(input).map_err(|err| envelope(&err, input))?;
-    let json = value_to_json(&value);
+    let json = value_to_json(&value)?;
     serde_json::to_vec(&json)
         .map_err(|err| message_envelope(format!("internal: encode JSON: {err}"), ""))
 }

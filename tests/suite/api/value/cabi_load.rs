@@ -863,6 +863,15 @@ fn loads_fixture_and_exercises_the_abi() {
     let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(parsed["port"], serde_json::json!({"$i": "8080"}));
 
+    for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
+        let (rc, out, err) = call(&lib, name, b"cfg.$i:: 42");
+        assert_eq!(rc, 1);
+        assert!(out.is_empty());
+        let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(envelope["error"], "Message");
+        assert!(err.contains("reserved numeric tag"));
+    }
+
     // Error path: the nine-key envelope, exact category and line.
     let (rc, out, err) = call(&lib, b"ktav_loads", b"anchor: ok\nport:8080\n");
     assert_eq!(rc, 1);
