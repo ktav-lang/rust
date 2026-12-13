@@ -485,3 +485,75 @@ fn first_implicit_item_can_become_a_container() {
         }
     }
 }
+
+#[test]
+fn removal_preserves_promoted_object_keys_and_order() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for tail in ["", eol] {
+            for key in ["name", "雪.x", r"a\.b", "\u{feff}name"] {
+                let src = format!("a: 1{eol}\u{feff}{key}: 2{tail}");
+                let expected = format!(r"\uFEFF{key}: 2{tail}");
+                removal(&src, "a", &["a"], &expected);
+                for prefix in ["\u{feff}".to_string(), format!("## keep{eol}")] {
+                    removal(
+                        &format!("{prefix}{src}"),
+                        "a",
+                        &["a"],
+                        &format!("{prefix}\u{feff}{key}: 2{tail}"),
+                    );
+                }
+            }
+            let src = format!("a.x: 1{eol}b: 2{eol}a.y: 3{tail}");
+            let expected = src.replace("a.x: 1", "a: {}");
+            removal(&src, "a.x", &["a", "x"], &expected);
+            let tree = parse(&expected).unwrap();
+            assert_eq!(
+                tree.as_object()
+                    .unwrap()
+                    .keys()
+                    .map(|k| k.as_str())
+                    .collect::<Vec<_>>(),
+                ["a", "b"]
+            );
+        }
+    }
+    removal(
+        "cfg: [{a.x: 1, b: 2, a.y: 3}]",
+        "cfg.0.a.x",
+        &["cfg", "0", "a", "x"],
+        "cfg: [{a: {}, b: 2, a.y: 3}]",
+    );
+}
+
+#[test]
+fn escaped_inline_values_survive_edit_format_and_removal() {
+    for quote in ['"', '\'', '`'] {
+        for slash_count in 0..=5 {
+            for token in [
+                ",", "[", "]", "{", "}", "雪", "true", "001", "()", "##", "\u{feff}", "\u{3000}",
+            ] {
+                let src = format!("cfg: {{{quote}a.b{quote}: old, keep: ok}}");
+                let text = format!("{}{token}", "\\".repeat(slash_count));
+                let value = Value::String(text.as_str().into());
+                let out = edit_value_segments(&src, &["cfg", "a.b"], &value).unwrap();
+                let tree = parse(&out).unwrap();
+                let cfg = tree.as_object().unwrap()["cfg"].as_object().unwrap();
+                assert_eq!(cfg["a.b"], value);
+                assert_eq!(parse(&ktav::format_str(&out).unwrap()).unwrap(), tree);
+                let restored = edit_value(&out, r"cfg.a\.b", &Value::String("old".into())).unwrap();
+                assert_eq!(parse(&restored).unwrap(), parse(&src).unwrap());
+                if out.contains('\n') {
+                    removal(
+                        &out,
+                        r"cfg.a\.b",
+                        &["cfg", "a.b"],
+                        "cfg: {\n    keep: ok\n}",
+                    );
+                } else {
+                    assert_eq!(restored, src);
+                    removal(&out, r"cfg.a\.b", &["cfg", "a.b"], "cfg: {keep: ok}");
+                }
+            }
+        }
+    }
+}

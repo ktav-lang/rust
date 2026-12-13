@@ -30,7 +30,9 @@
 //! Objects with a single key `$i`, `$f` or `$serde_json::private::Number`
 //! cannot be distinguished from numeric tags. [`loads`] and [`loads_strict`]
 //! return a `Message` envelope for these objects at any depth. Objects with
-//! additional keys remain ordinary objects.
+//! additional keys remain ordinary objects. Input objects require unique
+//! decoded keys. Numeric tags require string payloads; untagged JSON
+//! numbers remain valid.
 //!
 //! Everything else maps to the obvious JSON shape. Object key order is
 //! preserved via [`indexmap`] (the `preserve_order` serde_json feature).

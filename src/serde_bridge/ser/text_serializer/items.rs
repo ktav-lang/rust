@@ -317,6 +317,7 @@ impl<'a> ser::Serializer for ItemValueSer<'a> {
         crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
         self.out.push_str(": {\n");
         Ok(StructVariantItem {
+            keys: Default::default(),
             out: self.out,
             outer_indent: self.indent,
             variant_indent: self.indent + 1,

@@ -16,6 +16,9 @@ impl SerializeStruct for StructSerializer {
     type Error = Error;
 
     fn serialize_field<T: ?Sized + Serialize>(&mut self, name: &'static str, v: &T) -> Result<()> {
+        if self.entries.contains_key(name) {
+            return Err(super::duplicate_key(name));
+        }
         self.entries
             .insert(name.into(), v.serialize(ValueSerializer)?);
         Ok(())

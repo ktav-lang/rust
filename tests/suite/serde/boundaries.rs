@@ -538,3 +538,89 @@ fn raw_numeric_coercions_match_rust_parsing() {
         compare!(f64, f64::to_bits);
     }
 }
+
+#[test]
+fn serialized_key_collisions_fail_on_both_paths() {
+    fn collision(value: impl Serialize) {
+        for error in [
+            to_value(&value).unwrap_err(),
+            to_string(&value).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, Error::Message(ref msg) if msg == "duplicate serialized key: \"x\""),
+                "{error:?}"
+            );
+        }
+    }
+    #[derive(Serialize)]
+    struct Flat {
+        x: u8,
+        #[serde(flatten)]
+        extra: BTreeMap<String, u8>,
+    }
+    #[derive(Serialize)]
+    struct Fields {
+        x: u8,
+        #[serde(rename = "x")]
+        y: u8,
+    }
+    #[derive(Serialize)]
+    enum Variant {
+        Record {
+            x: u8,
+            #[serde(rename = "x")]
+            y: u8,
+        },
+    }
+    collision(Flat {
+        x: 1,
+        extra: BTreeMap::from([("x".into(), 2)]),
+    });
+    collision(Fields { x: 1, y: 2 });
+    collision(Field {
+        value: Variant::Record { x: 1, y: 2 },
+    });
+    collision(vec![Variant::Record { x: 1, y: 2 }]);
+    document(&vec![Field { value: 1 }, Field { value: 2 }]);
+}
+
+#[test]
+fn serialize_map_requires_unique_names_and_complete_pairs() {
+    struct Probe(u8);
+    impl Serialize for Probe {
+        fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeMap;
+            let mut map = ser.serialize_map(None)?;
+            match self.0 {
+                0 => {
+                    map.serialize_entry(&1u8, &true)?;
+                    map.serialize_entry("1", &false)?;
+                }
+                1 => {
+                    map.serialize_key("x")?;
+                    map.serialize_key("y")?;
+                    map.serialize_value(&1)?;
+                }
+                2 => map.serialize_key("x")?,
+                _ => map.serialize_value(&1)?,
+            }
+            map.end()
+        }
+    }
+    for (mode, expected) in [
+        (0, "duplicate serialized key"),
+        (1, "serialize_key before previous value"),
+        (2, "map ended without a value"),
+        (3, "serialize_value"),
+    ] {
+        for err in [
+            to_string(&Probe(mode)).unwrap_err(),
+            to_value(&Probe(mode)).unwrap_err(),
+        ] {
+            assert!(
+                matches!(err, Error::Message(ref reason) if reason.starts_with(expected)),
+                "{err:?}"
+            );
+        }
+    }
+}

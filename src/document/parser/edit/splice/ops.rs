@@ -179,13 +179,29 @@ pub(super) fn render_pair(
     Ok(out)
 }
 
+// IndexMap::eq не учитывает порядок ключей.
+pub(super) fn ordered_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|((k, v), (other, w))| k == other && ordered_eq(v, w))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| ordered_eq(v, w))
+        }
+        _ => a == b,
+    }
+}
+
 /// Обязательная верификация: результат обязан парситься и совпадать с
 /// независимо построенным ожидаемым деревом; иначе fail closed.
 pub(super) fn verify(result: &str, expected: &Value) -> Result<(), EditError> {
     let actual = crate::parse(result).map_err(|e| EditError::Unsupported {
         reason: format!("patch produced an invalid document: {e}"),
     })?;
-    if actual != *expected {
+    if !ordered_eq(&actual, expected) {
         return Err(unsupported(
             "semantic mismatch after splice; no lossless edit produced",
         ));
