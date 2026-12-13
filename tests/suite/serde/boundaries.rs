@@ -112,7 +112,20 @@ fn enum_payloads_and_nested_structures() {
     ] {
         reject::<Choice>(bad);
     }
-    assert!(from_value::<Choice>(parse("Idle: 1").unwrap()).is_err());
+    for body in ["1", "false", "null", "text", "[]", "{}", "[{x: 2}]"] {
+        let src = format!("Idle: {body}");
+        for result in [
+            from_str::<Choice>(&src),
+            from_value::<Choice>(parse(&src).unwrap()),
+        ] {
+            assert!(
+                matches!(result, Err(Error::Message(ref message)) if message == "expected unit variant"),
+                "{src}: {result:?}"
+            );
+        }
+        reject::<Choice>(&format!("{{Idle: {body}}}"));
+        reject::<Vec<Choice>>(&format!("[Idle, {{Idle: {body}}}, Idle]"));
+    }
 }
 
 #[test]
@@ -342,4 +355,83 @@ fn scalar_roots_fail_with_the_documented_reason() {
     scalar(Empty);
     scalar(Id(9));
     scalar(Choice::Idle);
+}
+
+// Читает ровно одну запись без завершающего next_key().
+#[derive(Debug, PartialEq)]
+struct OneEntry<const ANY: bool>(String, u32);
+
+impl<'de, const ANY: bool> Deserialize<'de> for OneEntry<ANY> {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct Reader;
+        impl<'de> serde::de::Visitor<'de> for Reader {
+            type Value = (String, u32);
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("one entry")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                map.next_entry()?
+                    .ok_or_else(|| serde::de::Error::custom("missing entry"))
+            }
+        }
+        let (key, value) = if ANY {
+            de.deserialize_any(Reader)?
+        } else {
+            de.deserialize_map(Reader)?
+        };
+        Ok(Self(key, value))
+    }
+}
+
+#[test]
+fn fixed_maps_consume_only_their_own_closer() {
+    fn check<const ANY: bool>() {
+        type Batch<const MODE: bool> = (OneEntry<MODE>, OneEntry<MODE>, bool);
+        let src = "[{a: 1}, {b: 2}, true]";
+        let expected: Batch<ANY> = (OneEntry("a".into(), 1), OneEntry("b".into(), 2), true);
+        assert_eq!(from_str::<Batch<ANY>>(src).unwrap(), expected);
+        assert_eq!(
+            from_value::<Batch<ANY>>(parse(src).unwrap()).unwrap(),
+            expected
+        );
+        for src in ["a: 1\nb: 2", "{a: 1, b: 2}"] {
+            for result in [
+                from_str::<OneEntry<ANY>>(src),
+                from_value::<OneEntry<ANY>>(parse(src).unwrap()),
+            ] {
+                assert!(
+                    matches!(result, Err(Error::Message(ref msg)) if msg == "unexpected trailing object entries"),
+                    "{result:?}"
+                );
+            }
+        }
+        reject::<OneEntry<ANY>>("{}");
+        reject::<OneEntry<ANY>>("{a: 1, b: 2}");
+    }
+    check::<false>();
+    check::<true>();
+}
+
+#[test]
+fn a_key_without_its_value_is_not_a_complete_map() {
+    struct KeyOnly;
+    impl<'de> serde::de::Visitor<'de> for KeyOnly {
+        type Value = Self;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a key")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self, M::Error> {
+            let _ = map.next_key::<String>()?;
+            Ok(self)
+        }
+    }
+    impl<'de> Deserialize<'de> for KeyOnly {
+        fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+            de.deserialize_map(KeyOnly)
+        }
+    }
+    reject::<KeyOnly>("{a: [1, 2]}");
 }

@@ -169,3 +169,88 @@ fn array_index_boundaries_are_not_object_key_rules() {
         "arr: [1, 2]\nobj: {1: other}",
     );
 }
+
+#[test]
+fn reopened_blocks_materialize_the_physical_prefix() {
+    for eol in ["\n", "\r\n", "\r"] {
+        for bom in ["", "\u{feff}"] {
+            for tail in ["", eol] {
+                for body in [
+                    "1",
+                    "[1, 2]",
+                    "{x: 1}",
+                    "{\n    x: 1\n  }",
+                    "[\n    1\n  ]",
+                    "(\ntext\n  )",
+                ] {
+                    let prefix = format!("{bom}a: {{\n  ## до\n  b");
+                    let suffix = "\n  ## после\n}\na.d: 2";
+                    let src = format!("{prefix}.c: {body}{suffix}").replace('\n', eol) + tail;
+                    let expected = format!("{prefix}: {{}}{suffix}").replace('\n', eol) + tail;
+                    removal(&src, "a.b.c", &["a", "b", "c"], &expected);
+                    assert_eq!(
+                        parse(&expected).unwrap(),
+                        parse("a: {b: {}, d: 2}").unwrap()
+                    );
+                }
+            }
+        }
+    }
+    removal(
+        "a: {\n  b: {\n    x.y: 1\n  }\n}\na.b.z: 2",
+        "a.b.x.y",
+        &["a", "b", "x", "y"],
+        "a: {\n  b: {\n    x: {}\n  }\n}\na.b.z: 2",
+    );
+    removal(
+        "a: {\n  x: 1\n}\na.b.c: 2",
+        "a.b.c",
+        &["a", "b", "c"],
+        "a: {\n  x: 1\n}\na.b: {}",
+    );
+    removal(
+        "\u{feff}\"a.b\".c: 1",
+        r"a\.b.c",
+        &["a.b", "c"],
+        "\u{feff}\"a.b\": {}",
+    );
+    removal(
+        "a: {\n  \"雪.果\".x:: 42\n}\na.d: 2",
+        r"a.雪\.果.x",
+        &["a", "雪.果", "x"],
+        "a: {\n  \"雪.果\": {}\n}\na.d: 2",
+    );
+}
+
+#[test]
+fn reopened_leaf_mutations_preserve_neighbors() {
+    for eol in ["\n", "\r", "\r\n"] {
+        let src = "a: {\n  b.c: 1\n  ## keep\n}\na.d: 2".replace('\n', eol);
+        let renamed = rename_key_segments(&src, &["a", "b", "c"], "雪").unwrap();
+        assert_eq!(renamed, src.replace("b.c", "b.雪"));
+        let changed = edit_value(&renamed, "a.b.雪", &Value::Bool(false)).unwrap();
+        assert_eq!(changed, renamed.replace(": 1", ": false"));
+        removal(
+            &changed,
+            "a.b.雪",
+            &["a", "b", "雪"],
+            &src.replace("b.c: 1", "b: {}"),
+        );
+        assert!(matches!(
+            remove_value(&src, "a"),
+            Err(EditError::Unsupported { .. })
+        ));
+        assert!(matches!(
+            rename_key(&src, "a.b.c", ""),
+            Err(EditError::Unsupported { .. })
+        ));
+        assert!(matches!(
+            rename_key(&src, "a.b.c.x", "z"),
+            Err(EditError::NotFound)
+        ));
+        assert!(matches!(
+            rename_key(&src, "a.b", "d"),
+            Err(EditError::AlreadyExists)
+        ));
+    }
+}

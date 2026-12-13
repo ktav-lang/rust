@@ -139,6 +139,40 @@ jobs:
           path: coverage/
           if-no-files-found: error
 
+      - name: Enforce Rust coverage floors
+        run: cargo llvm-cov report --summary-only --fail-under-lines 90 --fail-under-functions 89 --fail-under-regions 89
+
+  branch-coverage:
+    name: Rust branch coverage (nightly, informational)
+    runs-on: ubuntu-latest
+    # Инструментирование ветвей требует нестабильного флага rustc.
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Measure branches separately from stable coverage
+        env:
+          KTAV_REQUIRE_SPEC: '1'
+        run: |
+          cargo llvm-cov --branch --all-features --lcov --output-path branches.info
+          cargo llvm-cov report --summary-only | tee branches.txt
+          grep -q '^BRDA:' branches.info
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-branch-coverage
+          path: |
+            branches.txt
+            branches.info
+          if-no-files-found: error
+
   msrv:
     name: MSRV (1.71)
     runs-on: ubuntu-latest

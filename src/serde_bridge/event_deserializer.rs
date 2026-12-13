@@ -117,6 +117,21 @@ impl<'a, 'e, 'c> EventDeserializer<'a, 'e, 'c> {
         Self { cursor }
     }
 
+    fn visit_object<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value> {
+        let value = visitor.visit_map(EventMap {
+            cursor: self.cursor,
+        })?;
+        match self.cursor.peek() {
+            Some(Event::EndObject) => {
+                self.cursor.next();
+                Ok(value)
+            }
+            _ => Err(<Error as de::Error>::custom(
+                "unexpected trailing object entries",
+            )),
+        }
+    }
+
     // Кортежи читают ровно N элементов, Vec дополнительно запрашивает None.
     // Закрывающий маркер в обоих случаях потребляет владелец массива.
     fn visit_array<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value> {
@@ -174,9 +189,7 @@ impl<'de, 'e, 'c> Deserializer<'de> for EventDeserializer<'de, 'e, 'c> {
                 Err(_) => visitor.visit_borrowed_str(s),
             },
             Some(Event::Str(s)) => visitor.visit_borrowed_str(s),
-            Some(Event::BeginObject) => visitor.visit_map(EventMap {
-                cursor: self.cursor,
-            }),
+            Some(Event::BeginObject) => self.visit_object(visitor),
             Some(Event::BeginArray) => self.visit_array(visitor),
             other => Err(<Error as de::Error>::custom(format!(
                 "deserialize_any: unexpected event {:?}",
@@ -397,9 +410,7 @@ impl<'de, 'e, 'c> Deserializer<'de> for EventDeserializer<'de, 'e, 'c> {
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         match self.cursor.next() {
-            Some(Event::BeginObject) => visitor.visit_map(EventMap {
-                cursor: self.cursor,
-            }),
+            Some(Event::BeginObject) => self.visit_object(visitor),
             other => Err(<Error as de::Error>::custom(format!(
                 "expected object, got {:?}",
                 other
@@ -467,8 +478,10 @@ impl<'de, 'e, 'c> MapAccess<'de> for EventMap<'de, 'e, 'c> {
 
     #[inline(always)]
     fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>> {
+        if matches!(self.cursor.peek(), Some(Event::EndObject)) {
+            return Ok(None);
+        }
         match self.cursor.next() {
-            Some(Event::EndObject) => Ok(None),
             Some(Event::Key(k)) => seed.deserialize(KeyDeserializer::borrowed(k)).map(Some),
             other => Err(<Error as de::Error>::custom(format!(
                 "expected Key or EndObject in map, got {:?}",
@@ -573,16 +586,7 @@ impl<'de, 'e, 'c> VariantAccess<'de> for EventVariant<'de, 'e, 'c> {
         if !self.has_payload {
             Ok(())
         } else {
-            // Object-form unit variant: consume the value+EndObject.
-            self.cursor.skip_value()?;
-            // Then the closing EndObject of the wrapping enum object.
-            match self.cursor.next() {
-                Some(Event::EndObject) => Ok(()),
-                other => Err(<Error as de::Error>::custom(format!(
-                    "expected EndObject after enum variant, got {:?}",
-                    other
-                ))),
-            }
+            Err(<Error as de::Error>::custom("expected unit variant"))
         }
     }
 

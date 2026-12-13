@@ -193,20 +193,6 @@ pub(super) fn verify(result: &str, expected: &Value) -> Result<(), EditError> {
     Ok(())
 }
 
-/// Иммутабельный обход по API-пути: Object-ключи И Array-индексы
-/// (для проверки опустевших dotted-предков через смешанные контейнеры).
-pub(super) fn path_get<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Value> {
-    let mut cur = v;
-    for k in keys {
-        cur = match cur {
-            Value::Object(o) => o.get(*k)?,
-            Value::Array(a) => a.get(parse_index(k).ok()?)?,
-            _ => return None,
-        };
-    }
-    Some(cur)
-}
-
 /// Уникальный текстовой ключ последнего элемента entries (для
 /// root_first-определения переименования).
 pub(super) fn first_key_of(node: &Node) -> Option<&str> {
