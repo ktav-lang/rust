@@ -32,7 +32,8 @@
 //! return a `Message` envelope for these objects at any depth. Objects with
 //! additional keys remain ordinary objects. Input objects require unique
 //! decoded keys. Numeric tags require string payloads; untagged JSON
-//! numbers remain valid.
+//! numbers remain valid. The document operations allow 130 nested wire
+//! containers, including numeric wrappers (root + 128 inline levels + tag).
 //!
 //! Everything else maps to the obvious JSON shape. Object key order is
 //! preserved via [`indexmap`] (the `preserve_order` serde_json feature).

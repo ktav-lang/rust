@@ -37,17 +37,12 @@ pub(super) struct ObjectCompound<'a> {
 
 impl<'a> ObjectCompound<'a> {
     fn write_key(&mut self, key: Scalar) -> Result<()> {
-        if key.is_empty() {
-            return Err(Error::Unrepresentable(
-                crate::error::ReasonCode::EmptyKeyName,
-            ));
-        }
         let first = self.first_key.is_none();
         if !first && (self.first_key.as_ref() == Some(&key) || self.other_keys.contains(&key)) {
             return Err(super::super::duplicate_key(&key));
         }
         write_indent(self.out, self.field_indent);
-        crate::render::helpers::push_escaped_key_segment(&key, self.is_root && first, self.out);
+        super::shared::write_key(self.out, &key, self.is_root && first)?;
         // Для одного ключа таблица не выделяет память.
         if first {
             self.first_key = Some(key);
@@ -513,7 +508,7 @@ impl<'a> ser::Serializer for PairValueSer<'a> {
         // Variant names are always emitted inside a `: {` wrapper, so
         // they can never land at byte offset 0 — the § 5.9.10 rule (c)
         // guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
+        super::shared::write_key(self.out, variant, false)?;
         value.serialize(PairValueSer {
             out: self.out,
             indent: self.indent + 1,
@@ -552,7 +547,7 @@ impl<'a> ser::Serializer for PairValueSer<'a> {
         // Variant names are always emitted inside a `: {` wrapper, so
         // they can never land at byte offset 0 — the § 5.9.10 rule (c)
         // guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
+        super::shared::write_key(self.out, variant, false)?;
         self.out.push_str(": [\n");
         Ok(TupleVariantPair {
             out: self.out,
@@ -600,7 +595,7 @@ impl<'a> ser::Serializer for PairValueSer<'a> {
         // Variant names are always emitted inside a `: {` wrapper, so
         // they can never land at byte offset 0 — the § 5.9.10 rule (c)
         // guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
+        super::shared::write_key(self.out, variant, false)?;
         self.out.push_str(": {\n");
         Ok(StructVariantPair {
             keys: Default::default(),

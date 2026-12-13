@@ -111,7 +111,7 @@ pub(crate) fn apply<S: AsRef<str>>(
         reason: format!("source text does not parse: {e}"),
     })?;
     let target = lookup_value(&original_value, segments).ok_or(EditError::NotFound)?;
-    if target == replacement {
+    if ops::ordered_eq(target, replacement) {
         return Ok(text.to_string());
     }
     let (root, root_explicit) =
@@ -167,9 +167,11 @@ pub(crate) fn apply<S: AsRef<str>>(
                 ""
             };
             let ws_plain = match slot_kind {
-                SlotKind::Pair => text.get(a + 1..b0).ok_or_else(|| EditError::Unsupported {
-                    reason: "internal: invalid plain marker range".to_string(),
-                })?,
+                SlotKind::Pair if !raw => {
+                    text.get(a + 1..b0).ok_or_else(|| EditError::Unsupported {
+                        reason: "internal: invalid plain marker range".to_string(),
+                    })?
+                }
                 _ => "",
             };
             (raw, ws_raw, ws_plain)
@@ -351,11 +353,11 @@ pub(crate) fn apply<S: AsRef<str>>(
         reason: format!("patch produced an invalid document: {e}"),
     })?;
     let target_matches = take_target(&mut new_doc, segments)
-        .map(|actual| actual == *replacement)
+        .map(|actual| ops::ordered_eq(&actual, replacement))
         .unwrap_or(false);
     let mut expected = original_value;
     drop(take_target(&mut expected, segments)?);
-    if !target_matches || new_doc != expected {
+    if !target_matches || !ops::ordered_eq(&new_doc, &expected) {
         return Err(EditError::Unsupported {
             reason: "semantic mismatch after splice; no lossless patch produced".into(),
         });

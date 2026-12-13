@@ -1,5 +1,5 @@
 use indexmap::IndexMap;
-use serde::de::{self, MapAccess, Visitor};
+use serde::de::{self, DeserializeSeed, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map as JsonMap, Value as Json};
 
@@ -24,14 +24,35 @@ pub(super) fn wire_to_value(src: &[u8]) -> Result<Value, String> {
 
 /// Wire-значение для source-edit: корень может быть скаляром.
 pub(super) fn wire_to_any_value(src: &[u8]) -> Result<Value, String> {
-    let wire: WireValue = serde_json::from_slice(src)
+    let mut decoder = serde_json::Deserializer::from_slice(src);
+    // Вместо лимита serde_json каждый спуск ограничен WireSeed.
+    decoder.disable_recursion_limit();
+    let wire = WireSeed(WIRE_DEPTH)
+        .deserialize(&mut decoder)
+        .and_then(|value| decoder.end().map(|()| value))
         .map_err(|err| message_envelope(format!("input JSON: {err}"), ""))?;
     wire.into_value().map_err(|e| message_envelope(e, ""))
 }
 
 const NUMBER_SENTINEL: &str = "$serde_json::private::Number";
 
+// Корень, inline-контейнеры и числовая обёртка.
+const WIRE_DEPTH: usize = 1 + crate::parser::inline::MAX_INLINE_DEPTH + 1;
+const DEPTH_ERROR: &str = "C ABI JSON nesting limit exceeded";
+
 pub(super) fn value_to_json(v: &Value) -> Result<Json, String> {
+    encode(v, WIRE_DEPTH)
+}
+
+fn encode(v: &Value, remaining: usize) -> Result<Json, String> {
+    if remaining == 0
+        && matches!(
+            v,
+            Value::Object(_) | Value::Array(_) | Value::Integer(_) | Value::Float(_)
+        )
+    {
+        return Err(message_envelope(DEPTH_ERROR, ""));
+    }
     Ok(match v {
         Value::Null => Json::Null,
         Value::Bool(b) => Json::Bool(*b),
@@ -46,7 +67,11 @@ pub(super) fn value_to_json(v: &Value) -> Result<Json, String> {
             Json::Object(m)
         }
         Value::String(s) => Json::String(s.to_string()),
-        Value::Array(a) => Json::Array(a.iter().map(value_to_json).collect::<Result<_, _>>()?),
+        Value::Array(a) => Json::Array(
+            a.iter()
+                .map(|item| encode(item, remaining - 1))
+                .collect::<Result<_, _>>()?,
+        ),
         Value::Object(o) => {
             let mut m = JsonMap::new();
             for (k, val) in o {
@@ -56,7 +81,7 @@ pub(super) fn value_to_json(v: &Value) -> Result<Json, String> {
                         "",
                     ));
                 }
-                m.insert(k.to_string(), value_to_json(val)?);
+                m.insert(k.to_string(), encode(val, remaining - 1)?);
             }
             Json::Object(m)
         }
@@ -184,105 +209,125 @@ fn tagged_payload<E: de::Error>(tag: &str, v: WireValue) -> Result<String, E> {
 
 impl<'de> Deserialize<'de> for WireValue {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = WireValue;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a JSON value")
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<WireValue, E> {
-                Ok(WireValue::Null)
-            }
-            fn visit_none<E: de::Error>(self) -> Result<WireValue, E> {
-                Ok(WireValue::Null)
-            }
-            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<WireValue, D::Error> {
-                WireValue::deserialize(d)
-            }
-            fn visit_bool<E: de::Error>(self, b: bool) -> Result<WireValue, E> {
-                Ok(WireValue::Bool(b))
-            }
-            fn visit_i64<E: de::Error>(self, n: i64) -> Result<WireValue, E> {
-                Ok(WireValue::Integer(n.to_string()))
-            }
-            fn visit_u64<E: de::Error>(self, n: u64) -> Result<WireValue, E> {
-                Ok(WireValue::Integer(n.to_string()))
-            }
-            fn visit_f64<E: de::Error>(self, n: f64) -> Result<WireValue, E> {
-                if !n.is_finite() {
-                    return Err(E::custom("NaN / ±Infinity not allowed in Ktav"));
-                }
-                // Bare JSON floats get the ":f" wire form with a forced
-                // decimal point so render's grammar check is satisfied.
-                let mut s = format!("{n}");
-                if !s.contains('.') && !s.contains('e') && !s.contains('E') {
-                    s.push_str(".0");
-                }
-                Ok(WireValue::Float(s))
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<WireValue, E> {
-                Ok(WireValue::String(v.to_string()))
-            }
-            fn visit_string<E: de::Error>(self, v: String) -> Result<WireValue, E> {
-                Ok(WireValue::String(v))
-            }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<WireValue, A::Error> {
-                let mut out = Vec::new();
-                while let Some(item) = seq.next_element()? {
-                    out.push(item);
-                }
-                Ok(WireValue::Array(out))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireValue, A::Error> {
-                let Some(k1) = map.next_key::<String>()? else {
-                    return Ok(WireValue::Object(IndexMap::new()));
-                };
-                let v1: WireValue = map.next_value()?;
-                let second_key: Option<String> = map.next_key()?;
+        WireSeed(WIRE_DEPTH).deserialize(d)
+    }
+}
 
-                // serde_json built with `arbitrary_precision` — which this
-                // crate's dependency graph can force via feature
-                // unification — delivers every number that is not an exact
-                // i64/u64 (all floats, integers beyond 64 bits) as a
-                // single-entry map keyed by its crate-private sentinel, the
-                // value being the number's exact source text. Recover the
-                // number so bare JSON numbers keep decoding losslessly;
-                // builds without the feature never hit this branch.
-                if second_key.is_none() && k1 == NUMBER_SENTINEL {
-                    let payload = tagged_payload(&k1, v1)?;
-                    return Ok(if looks_like_float(&payload) {
-                        WireValue::Float(payload)
-                    } else {
-                        WireValue::Integer(payload)
-                    });
-                }
+#[derive(Clone, Copy)]
+struct WireSeed(usize);
 
-                if second_key.is_none() && (k1 == "$i" || k1 == "$f") {
-                    let payload = tagged_payload(&k1, v1)?;
-                    return Ok(if k1 == "$i" {
-                        WireValue::Integer(payload)
-                    } else {
-                        WireValue::Float(payload)
-                    });
-                }
+impl WireSeed {
+    fn child<E: de::Error>(self) -> Result<Self, E> {
+        self.0
+            .checked_sub(1)
+            .map(Self)
+            .ok_or_else(|| E::custom(DEPTH_ERROR))
+    }
+}
 
-                let mut out: IndexMap<String, WireValue> = IndexMap::new();
-                out.insert(k1, v1);
-                if let Some(k2) = second_key {
-                    let mut key = k2;
-                    loop {
-                        if out.contains_key(&key) {
-                            return Err(de::Error::custom(format!("duplicate JSON key: {key:?}")));
-                        }
-                        out.insert(key, map.next_value()?);
-                        let Some(next) = map.next_key()? else { break };
-                        key = next;
-                    }
-                }
-                Ok(WireValue::Object(out))
-            }
+impl<'de> DeserializeSeed<'de> for WireSeed {
+    type Value = WireValue;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<WireValue, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for WireSeed {
+    type Value = WireValue;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<WireValue, E> {
+        Ok(WireValue::Null)
+    }
+    fn visit_none<E: de::Error>(self) -> Result<WireValue, E> {
+        Ok(WireValue::Null)
+    }
+    fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<WireValue, D::Error> {
+        self.child()?.deserialize(d)
+    }
+    fn visit_bool<E: de::Error>(self, b: bool) -> Result<WireValue, E> {
+        Ok(WireValue::Bool(b))
+    }
+    fn visit_i64<E: de::Error>(self, n: i64) -> Result<WireValue, E> {
+        Ok(WireValue::Integer(n.to_string()))
+    }
+    fn visit_u64<E: de::Error>(self, n: u64) -> Result<WireValue, E> {
+        Ok(WireValue::Integer(n.to_string()))
+    }
+    fn visit_f64<E: de::Error>(self, n: f64) -> Result<WireValue, E> {
+        if !n.is_finite() {
+            return Err(E::custom("NaN / ±Infinity not allowed in Ktav"));
+        }
+        // Bare JSON floats get the ":f" wire form with a forced
+        // decimal point so render's grammar check is satisfied.
+        let mut s = format!("{n}");
+        if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+            s.push_str(".0");
+        }
+        Ok(WireValue::Float(s))
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<WireValue, E> {
+        Ok(WireValue::String(v.to_string()))
+    }
+    fn visit_string<E: de::Error>(self, v: String) -> Result<WireValue, E> {
+        Ok(WireValue::String(v))
+    }
+    fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<WireValue, A::Error> {
+        let child = self.child()?;
+        let mut out = Vec::new();
+        while let Some(item) = seq.next_element_seed(child)? {
+            out.push(item);
+        }
+        Ok(WireValue::Array(out))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<WireValue, A::Error> {
+        let child = self.child()?;
+        let Some(k1) = map.next_key::<String>()? else {
+            return Ok(WireValue::Object(IndexMap::new()));
+        };
+        let v1: WireValue = map.next_value_seed(child)?;
+        let second_key: Option<String> = map.next_key()?;
+
+        // serde_json built with `arbitrary_precision` — which this
+        // crate's dependency graph can force via feature
+        // unification — delivers every number that is not an exact
+        // i64/u64 (all floats, integers beyond 64 bits) as a
+        // single-entry map keyed by its crate-private sentinel, the
+        // value being the number's exact source text. Recover the
+        // number so bare JSON numbers keep decoding losslessly;
+        // builds without the feature never hit this branch.
+        if second_key.is_none() && k1 == NUMBER_SENTINEL {
+            let payload = tagged_payload(&k1, v1)?;
+            return Ok(if looks_like_float(&payload) {
+                WireValue::Float(payload)
+            } else {
+                WireValue::Integer(payload)
+            });
         }
 
-        d.deserialize_any(V)
+        if second_key.is_none() && (k1 == "$i" || k1 == "$f") {
+            let payload = tagged_payload(&k1, v1)?;
+            return Ok(if k1 == "$i" {
+                WireValue::Integer(payload)
+            } else {
+                WireValue::Float(payload)
+            });
+        }
+
+        let mut out: IndexMap<String, WireValue> = IndexMap::new();
+        out.insert(k1, v1);
+        if let Some(k2) = second_key {
+            let mut key = k2;
+            loop {
+                if out.contains_key(&key) {
+                    return Err(de::Error::custom(format!("duplicate JSON key: {key:?}")));
+                }
+                out.insert(key, map.next_value_seed(child)?);
+                let Some(next) = map.next_key()? else { break };
+                key = next;
+            }
+        }
+        Ok(WireValue::Object(out))
     }
 }
