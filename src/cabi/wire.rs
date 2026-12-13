@@ -177,7 +177,7 @@ fn canonical_float(s: &str) -> Result<String, String> {
 /// wire-contract violation.
 fn tagged_payload<E: de::Error>(tag: &str, v: WireValue) -> Result<String, E> {
     match v {
-        WireValue::String(s) | WireValue::Integer(s) | WireValue::Float(s) => Ok(s),
+        WireValue::String(s) => Ok(s),
         _ => Err(de::Error::custom(format!("{tag} payload must be a string"))),
     }
 }
@@ -269,10 +269,14 @@ impl<'de> Deserialize<'de> for WireValue {
                 let mut out: IndexMap<String, WireValue> = IndexMap::new();
                 out.insert(k1, v1);
                 if let Some(k2) = second_key {
-                    let v2: WireValue = map.next_value()?;
-                    out.insert(k2, v2);
-                    while let Some((k, v)) = map.next_entry::<String, WireValue>()? {
-                        out.insert(k, v);
+                    let mut key = k2;
+                    loop {
+                        if out.contains_key(&key) {
+                            return Err(de::Error::custom(format!("duplicate JSON key: {key:?}")));
+                        }
+                        out.insert(key, map.next_value()?);
+                        let Some(next) = map.next_key()? else { break };
+                        key = next;
                     }
                 }
                 Ok(WireValue::Object(out))

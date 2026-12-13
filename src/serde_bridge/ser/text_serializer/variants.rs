@@ -78,6 +78,7 @@ pub(super) struct StructVariantPair<'a> {
     pub(super) outer_indent: usize,
     pub(super) variant_indent: usize,
     pub(super) field_indent: usize,
+    pub(super) keys: std::collections::HashSet<&'static str>,
 }
 
 impl<'a> SerializeStructVariant for StructVariantPair<'a> {
@@ -88,6 +89,9 @@ impl<'a> SerializeStructVariant for StructVariantPair<'a> {
         name: &'static str,
         value: &T,
     ) -> Result<()> {
+        if !self.keys.insert(name) {
+            return Err(super::super::duplicate_key(name));
+        }
         write_indent(self.out, self.field_indent);
         // Variant names are always emitted inside a `: {` wrapper — the
         // § 5.9.10 rule (c) guard never applies here.
@@ -111,6 +115,7 @@ pub(super) struct StructVariantItem<'a> {
     pub(super) outer_indent: usize,
     pub(super) variant_indent: usize,
     pub(super) field_indent: usize,
+    pub(super) keys: std::collections::HashSet<&'static str>,
 }
 
 impl<'a> SerializeStructVariant for StructVariantItem<'a> {
@@ -121,6 +126,9 @@ impl<'a> SerializeStructVariant for StructVariantItem<'a> {
         name: &'static str,
         value: &T,
     ) -> Result<()> {
+        if !self.keys.insert(name) {
+            return Err(super::super::duplicate_key(name));
+        }
         write_indent(self.out, self.field_indent);
         // Variant names are always emitted inside a `: {` wrapper — the
         // § 5.9.10 rule (c) guard never applies here.

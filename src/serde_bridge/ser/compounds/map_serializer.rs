@@ -19,6 +19,9 @@ impl SerializeMap for MapSerializer {
     type Error = Error;
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<()> {
+        if self.next_key.is_some() {
+            return Err(Error::Message("serialize_key before previous value".into()));
+        }
         self.next_key = Some(super::text_serializer::serialize_key_name(key)?);
         Ok(())
     }
@@ -27,11 +30,17 @@ impl SerializeMap for MapSerializer {
         let key = self.next_key.take().ok_or_else(|| {
             <Error as ser::Error>::custom("serialize_value called without a preceding key")
         })?;
+        if self.entries.contains_key(&key) {
+            return Err(super::duplicate_key(&key));
+        }
         self.entries.insert(key, v.serialize(ValueSerializer)?);
         Ok(())
     }
 
     fn end(self) -> Result<Value> {
+        if self.next_key.is_some() {
+            return Err(Error::Message("map ended without a value".into()));
+        }
         Ok(Value::Object(self.entries))
     }
 }

@@ -128,6 +128,48 @@ mod tests {
     }
 
     #[test]
+    fn invalid_wire_objects_fail_before_render_or_edit() {
+        for (json, reason) in [
+            (r#"{"x":1,"x":2}"#, "duplicate JSON key"),
+            (r#"{"x":1,"y":2,"x":3}"#, "duplicate JSON key"),
+            (r#"[{"a":{"x":1,"x":2,"x":3}}]"#, "duplicate JSON key"),
+            (r#"{"$i":"1","$i":"2"}"#, "duplicate JSON key"),
+            (r#"{"x":{"$i":{"$i":"42"}}}"#, "$i payload must be a string"),
+            (
+                r#"{"x":{"$f":{"$f":"1.5"}}}"#,
+                "$f payload must be a string",
+            ),
+            (r#"{"x":{"$f":{"$i":"42"}}}"#, "$f payload must be a string"),
+            (
+                r#"{"x":{"$i":{"$f":"1.5"}}}"#,
+                "$i payload must be a string",
+            ),
+            (r#"{"x":{"$i":42}}"#, "$i payload must be a string"),
+            (r#"{"x":{"$f":1.5}}"#, "$f payload must be a string"),
+        ] {
+            let input = json.as_bytes();
+            for result in [
+                dumps(input),
+                dumps_force_strings(input),
+                emit_canonical(input),
+                edit_value(b"a: 1", b"a", input),
+                insert_value(b"", b"a", input),
+                edit_value_segments(b"a: 1", br#"["a"]"#, input),
+                insert_value_segments(b"", br#"["a"]"#, input),
+            ] {
+                let err = envelope_json(&result.unwrap_err());
+                assert_eq!(err["error"], "Message");
+                assert!(
+                    err["message"].as_str().unwrap().contains(reason),
+                    "{json}: {err}"
+                );
+            }
+        }
+        let src = br#"{"a":1.25,"b":18446744073709551616,"c":{"$i":"42","other":true}}"#;
+        assert_eq!(dumps(src).unwrap(), dumps(br#"{"a":{"$f":"1.25"},"b":{"$i":"18446744073709551616"},"c":{"$i":"42","other":true}}"#).unwrap());
+    }
+
+    #[test]
     fn loads_reports_envelope_on_parse_error() {
         let err = loads(b"anchor: ok\nport:8080\n").unwrap_err();
         let v = envelope_json(&err);

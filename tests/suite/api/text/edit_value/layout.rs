@@ -128,7 +128,7 @@ fn dense_escapes_unfold_but_sparse_escapes_do_not() {
 
 #[test]
 fn width_boundary_is_in_characters_not_bytes() {
-    for (size, expanded) in [(95, false), (96, true)] {
+    for (size, expanded) in [(94, false), (95, false), (96, true)] {
         let value = "я".repeat(size);
         let expected = if expanded {
             format!("a: [\n    {value}\n]\n")

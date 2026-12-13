@@ -93,6 +93,10 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
     // При reopen пустой предок уже может иметь собственное определение.
     let mut result = text.to_owned();
     result.replace_range(from..to, "");
+    // После удаления U+FEFF в имени может оказаться в нулевом байте.
+    if from == 0 && matches!(expected, Value::Object(_)) && result.starts_with('\u{feff}') {
+        result.replace_range(..'\u{feff}'.len_utf8(), r"\uFEFF");
+    }
     if matches_expected(&result, &expected) {
         return Ok(result);
     }
@@ -158,7 +162,7 @@ fn promote_first_item(
 /// Тихая проверка совпадения с ожидаемым деревом (для выбора варианта
 /// сплайса); ошибка разбора трактуется как несовпадение.
 fn matches_expected(candidate: &str, expected: &Value) -> bool {
-    crate::parse(candidate).is_ok_and(|actual| actual == *expected)
+    crate::parse(candidate).is_ok_and(|actual| super::ops::ordered_eq(&actual, expected))
 }
 
 /// Диапазон удаления: [from, to) в исходнике.

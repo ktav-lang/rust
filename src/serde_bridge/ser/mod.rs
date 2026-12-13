@@ -6,6 +6,10 @@
 //!   when you want to inspect or post-process the document generically
 //!   before rendering. Pair with [`crate::render`] to produce text.
 
+fn duplicate_key(key: &str) -> crate::error::Error {
+    crate::error::Error::Message(format!("duplicate serialized key: {key:?}"))
+}
+
 mod text_serializer;
 mod to_value;
 mod value_serializer;

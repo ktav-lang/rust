@@ -27,7 +27,8 @@ pub(super) struct ObjectCompound<'a> {
     field_indent: usize,
     close: Option<usize>, // Some(outer_indent) → write `<outer>}\n` at end.
     pending_key: Option<Scalar>, // used by SerializeMap
-    empty_so_far: bool,
+    first_key: Option<Scalar>,
+    other_keys: std::collections::HashSet<Scalar>,
     /// True only for the document-root Object: its FIRST serialized
     /// key is the only one that can land at byte offset 0, so it is
     /// the only one eligible for the § 5.9.10 rule (c) U+FEFF guard.
@@ -35,13 +36,35 @@ pub(super) struct ObjectCompound<'a> {
 }
 
 impl<'a> ObjectCompound<'a> {
+    fn write_key(&mut self, key: Scalar) -> Result<()> {
+        if key.is_empty() {
+            return Err(Error::Unrepresentable(
+                crate::error::ReasonCode::EmptyKeyName,
+            ));
+        }
+        let first = self.first_key.is_none();
+        if !first && (self.first_key.as_ref() == Some(&key) || self.other_keys.contains(&key)) {
+            return Err(super::super::duplicate_key(&key));
+        }
+        write_indent(self.out, self.field_indent);
+        crate::render::helpers::push_escaped_key_segment(&key, self.is_root && first, self.out);
+        // Для одного ключа таблица не выделяет память.
+        if first {
+            self.first_key = Some(key);
+        } else {
+            self.other_keys.insert(key);
+        }
+        Ok(())
+    }
+
     pub(super) fn root(out: &'a mut String) -> Self {
         Self {
             out,
             field_indent: 0,
             close: None,
             pending_key: None,
-            empty_so_far: true,
+            first_key: None,
+            other_keys: Default::default(),
             is_root: true,
         }
     }
@@ -52,7 +75,8 @@ impl<'a> ObjectCompound<'a> {
             field_indent,
             close: Some(close_indent),
             pending_key: None,
-            empty_so_far: true,
+            first_key: None,
+            other_keys: Default::default(),
             is_root: false,
         }
     }
@@ -67,18 +91,7 @@ impl<'a> SerializeStruct for ObjectCompound<'a> {
         key: &'static str,
         value: &T,
     ) -> Result<()> {
-        if key.is_empty() {
-            return Err(Error::Unrepresentable(
-                crate::error::ReasonCode::EmptyKeyName,
-            ));
-        }
-        // Capture BEFORE clearing `empty_so_far`: the § 5.9.10 rule
-        // (c) U+FEFF guard applies only to the root Object's first
-        // serialized key, which is the only one at byte offset 0.
-        let root_first_key = self.is_root && self.empty_so_far;
-        self.empty_so_far = false;
-        write_indent(self.out, self.field_indent);
-        crate::render::helpers::push_escaped_key_segment(key, root_first_key, self.out);
+        self.write_key(key.into())?;
         value.serialize(PairValueSer {
             out: self.out,
             indent: self.field_indent,
@@ -99,6 +112,9 @@ impl<'a> SerializeMap for ObjectCompound<'a> {
     type Error = Error;
 
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<()> {
+        if self.pending_key.is_some() {
+            return Err(Error::Message("serialize_key before previous value".into()));
+        }
         self.pending_key = Some(serialize_key_name(key)?);
         Ok(())
     }
@@ -107,17 +123,7 @@ impl<'a> SerializeMap for ObjectCompound<'a> {
         let key = self.pending_key.take().ok_or_else(|| {
             <Error as ser::Error>::custom("serialize_value without preceding key")
         })?;
-        if key.is_empty() {
-            return Err(Error::Unrepresentable(
-                crate::error::ReasonCode::EmptyKeyName,
-            ));
-        }
-        // See serialize_field: only the root Object's first serialized
-        // key takes the § 5.9.10 rule (c) guard.
-        let root_first_key = self.is_root && self.empty_so_far;
-        self.empty_so_far = false;
-        write_indent(self.out, self.field_indent);
-        crate::render::helpers::push_escaped_key_segment(&key, root_first_key, self.out);
+        self.write_key(key)?;
         value.serialize(PairValueSer {
             out: self.out,
             indent: self.field_indent,
@@ -125,6 +131,9 @@ impl<'a> SerializeMap for ObjectCompound<'a> {
     }
 
     fn end(self) -> Result<()> {
+        if self.pending_key.is_some() {
+            return Err(Error::Message("map ended without a value".into()));
+        }
         if let Some(outer) = self.close {
             write_indent(self.out, outer);
             self.out.push_str("}\n");
@@ -594,6 +603,7 @@ impl<'a> ser::Serializer for PairValueSer<'a> {
         crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
         self.out.push_str(": {\n");
         Ok(StructVariantPair {
+            keys: Default::default(),
             out: self.out,
             outer_indent: self.indent,
             variant_indent: self.indent + 1,
@@ -610,7 +620,8 @@ impl<'a> ObjectCompound<'a> {
             field_indent: 0,
             close: None,
             pending_key: None,
-            empty_so_far: true,
+            first_key: None,
+            other_keys: Default::default(),
             is_root: false,
         }
     }
