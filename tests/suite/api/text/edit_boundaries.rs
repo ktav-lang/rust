@@ -557,3 +557,70 @@ fn escaped_inline_values_survive_edit_format_and_removal() {
         }
     }
 }
+
+#[test]
+fn empty_raw_pair_gains_a_separator_only_when_needed() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for tail in ["", eol] {
+                for ws in ["", " ", "\t", "\u{3000}"] {
+                    let prefix = format!("{bom}## keep{eol}  k");
+                    let src = format!("{prefix}::{ws}{tail}");
+                    for text in ["hello", "true", "42", "雪", ":start", ""] {
+                        let wire = serde_json::to_string(text).unwrap();
+                        let out = replacement(&src, "k", &Value::String(text.into()), &wire);
+                        let gap = if text.is_empty() { "" } else { " " };
+                        assert_eq!(out, format!("{prefix}::{gap}{text}{ws}{tail}"));
+                    }
+                    for (value, body) in [
+                        (Value::Bool(true), "true"),
+                        (Value::Integer("42".into()), "42"),
+                        (Value::Array(vec![]), "[]"),
+                        (Value::Object(Default::default()), "{}"),
+                    ] {
+                        assert_eq!(
+                            replacement(&src, "k", &value, body),
+                            format!("{prefix}: {body}{ws}{tail}")
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let value = Value::String("雪\n梨".into());
+    let out = replacement("k::", "k", &value, r#""雪\n梨""#);
+    assert_eq!(parse(&out).unwrap().as_object().unwrap()["k"], value);
+    assert_eq!(
+        replacement("k::", "k", &Value::String("x".into()), r#""x""#),
+        "k:: x"
+    );
+}
+
+#[test]
+fn reordering_is_not_a_no_op_even_in_arrays() {
+    let object = parse("b: 2\na: 1").unwrap();
+    let wire = r#"{"b":2,"a":1}"#;
+    for (src, path) in [
+        ("cfg: {a: 1, b: 2}", "cfg"),
+        ("cfg: [{a: 1, b: 2}, ok]", "cfg.0"),
+    ] {
+        let out = replacement(src, path, &object, wire);
+        assert_eq!(out, src.replace("a: 1, b: 2", "b: 2, a: 1"));
+        assert_eq!(replacement(&out, path, &object, wire), out);
+    }
+    let array = Value::Array(vec![object.clone()]);
+    assert_eq!(
+        replacement("cfg: [{a: 1, b: 2}]", "cfg", &array, r#"[{"b":2,"a":1}]"#),
+        "cfg: [{b: 2, a: 1}]"
+    );
+    for src in ["cfg: {\n  a: 1\n  ## keep\n  b: 2\n}", "cfg.a: 1\ncfg.b: 2"] {
+        assert!(matches!(
+            edit_value(src, "cfg", &object),
+            Err(EditError::Unsupported { .. })
+        ));
+        assert_eq!(
+            edit_value(src, "cfg", &parse("a: 1\nb: 2").unwrap()).unwrap(),
+            src
+        );
+    }
+}

@@ -630,3 +630,108 @@ fn serialize_map_requires_unique_names_and_complete_pairs() {
         }
     }
 }
+
+#[test]
+fn enum_names_in_root_pair_and_array_positions() {
+    use serde::ser::{SerializeStructVariant, SerializeTupleVariant};
+    struct Named(&'static str, u8);
+    impl Serialize for Named {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            match self.1 {
+                0 => s.serialize_unit_variant("E", 0, self.0),
+                1 => s.serialize_newtype_variant("E", 1, self.0, &true),
+                2 => {
+                    let mut v = s.serialize_tuple_variant("E", 2, self.0, 2)?;
+                    v.serialize_field(&1)?;
+                    v.serialize_field(&2)?;
+                    v.end()
+                }
+                mode => {
+                    let (variant, key) = if mode == 3 {
+                        (self.0, "field")
+                    } else {
+                        ("V", self.0)
+                    };
+                    let mut v = s.serialize_struct_variant("E", 3, variant, 1)?;
+                    v.serialize_field(key, &true)?;
+                    v.end()
+                }
+            }
+        }
+    }
+    fn check(v: impl Serialize, empty_key: bool) {
+        let tree = to_value(&v).unwrap();
+        let direct = to_string(&v);
+        let owned = ktav::render::render(&tree);
+        for result in [direct, owned] {
+            if empty_key {
+                assert!(
+                    matches!(
+                        result,
+                        Err(Error::Unrepresentable(ReasonCode::EmptyKeyName))
+                    ),
+                    "{result:?}"
+                );
+            } else {
+                assert_eq!(parse(&result.unwrap()).unwrap(), tree);
+            }
+        }
+    }
+    for name in [
+        "V",
+        "",
+        "a.b",
+        "a:b",
+        r"a\b",
+        "\"V\"",
+        "\u{feff}V",
+        "雪😀",
+        " x ",
+        "x\ny",
+    ] {
+        for mode in 0..=4 {
+            let v = Named(name, mode);
+            let empty_key = name.is_empty() && mode != 0;
+            check(Field { value: &v }, empty_key);
+            check([&v], empty_key);
+            match mode {
+                2 => check(&v, empty_key),
+                0 => assert!(matches!(
+                    to_string(&v),
+                    Err(Error::Unrepresentable(ReasonCode::ScalarRoot))
+                )),
+                _ => assert!(matches!(to_string(&v), Err(Error::Message(_)))),
+            }
+        }
+    }
+}
+
+#[test]
+fn finite_float_edges_preserve_bits_on_both_paths() {
+    macro_rules! edges {
+        ($ty:ty) => {
+            for value in [
+                0.0,
+                -0.0,
+                <$ty>::from_bits(1),
+                -<$ty>::from_bits(1),
+                <$ty>::MIN_POSITIVE,
+                <$ty>::MIN,
+                <$ty>::MAX,
+                1e-7,
+                1e20,
+            ] {
+                let src = to_string(&Field { value }).unwrap();
+                let tree = parse(&src).unwrap();
+                for decoded in [
+                    from_str::<Field<$ty>>(&src).unwrap(),
+                    from_value::<Field<$ty>>(tree).unwrap(),
+                ] {
+                    assert_eq!(decoded.value.to_bits(), value.to_bits(), "{src}");
+                }
+            }
+        };
+    }
+    edges!(f32);
+    edges!(f64);
+}

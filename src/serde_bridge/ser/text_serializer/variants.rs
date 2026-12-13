@@ -95,7 +95,7 @@ impl<'a> SerializeStructVariant for StructVariantPair<'a> {
         write_indent(self.out, self.field_indent);
         // Variant names are always emitted inside a `: {` wrapper — the
         // § 5.9.10 rule (c) guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(name, false, self.out);
+        super::shared::write_key(self.out, name, false)?;
         value.serialize(PairValueSer {
             out: self.out,
             indent: self.field_indent,
@@ -132,7 +132,7 @@ impl<'a> SerializeStructVariant for StructVariantItem<'a> {
         write_indent(self.out, self.field_indent);
         // Variant names are always emitted inside a `: {` wrapper — the
         // § 5.9.10 rule (c) guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(name, false, self.out);
+        super::shared::write_key(self.out, name, false)?;
         value.serialize(PairValueSer {
             out: self.out,
             indent: self.field_indent,

@@ -222,7 +222,7 @@ impl<'a> ser::Serializer for ItemValueSer<'a> {
         // Variant names are always emitted inside a `: {` wrapper, so
         // they can never land at byte offset 0 — the § 5.9.10 rule (c)
         // guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
+        super::shared::write_key(self.out, variant, false)?;
         value.serialize(PairValueSer {
             out: self.out,
             indent: self.indent + 1,
@@ -263,7 +263,7 @@ impl<'a> ser::Serializer for ItemValueSer<'a> {
         // Variant names are always emitted inside a `: {` wrapper, so
         // they can never land at byte offset 0 — the § 5.9.10 rule (c)
         // guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
+        super::shared::write_key(self.out, variant, false)?;
         self.out.push_str(": [\n");
         Ok(TupleVariantItem {
             out: self.out,
@@ -314,7 +314,7 @@ impl<'a> ser::Serializer for ItemValueSer<'a> {
         // Variant names are always emitted inside a `: {` wrapper, so
         // they can never land at byte offset 0 — the § 5.9.10 rule (c)
         // guard never applies here.
-        crate::render::helpers::push_escaped_key_segment(variant, false, self.out);
+        super::shared::write_key(self.out, variant, false)?;
         self.out.push_str(": {\n");
         Ok(StructVariantItem {
             keys: Default::default(),

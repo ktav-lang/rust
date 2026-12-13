@@ -851,6 +851,8 @@ fn loads_fixture_and_exercises_the_abi() {
     assert_eq!(rc, 0, "canonical_from_source failed: {err}");
     assert_eq!(String::from_utf8(out).unwrap(), "ratio: 1.0\nbig: 1e9\n");
 
+    check_wire_depth(&lib);
+
     // ABI and crate version oracles.
     assert_eq!(unsafe { abi_version() }, ktav::cabi::ABI_VERSION);
     let ver = unsafe { CStr::from_ptr(version()).to_str().unwrap() };
@@ -945,4 +947,53 @@ fn loads_fixture_and_exercises_the_abi() {
 
     // free(null, 0) is a documented no-op.
     unsafe { free(std::ptr::null_mut(), 0) };
+}
+
+fn check_wire_depth(lib: &libloading::Library) {
+    for depth in 125..=129 {
+        for leaf in ["null", "true", "42", "1.25", "text", "{}", "[]"] {
+            let src = format!("k: {}{leaf}{}", "[".repeat(depth), "]".repeat(depth));
+            let bytes = src.as_bytes();
+            if depth > 128 {
+                assert!(ktav::parse(&src).is_err(), "{depth} {leaf}");
+                assert!(ktav::cabi::loads(bytes).is_err());
+                continue;
+            }
+            let wire = ktav::cabi::loads(bytes).unwrap();
+            assert_eq!(ktav::cabi::loads_strict(bytes).unwrap(), wire);
+            for rendered in [ktav::cabi::dumps(&wire), ktav::cabi::emit_canonical(&wire)] {
+                assert_eq!(ktav::cabi::loads(&rendered.unwrap()).unwrap(), wire);
+            }
+            if depth == 128 {
+                for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
+                    let (rc, out, err) = call(lib, name, bytes);
+                    assert_eq!(rc, 0, "{leaf}: {err}");
+                    assert_eq!(out, wire);
+                }
+                for name in [b"ktav_dumps".as_slice(), b"ktav_emit_canonical"] {
+                    let (rc, out, err) = call(lib, name, &wire);
+                    assert_eq!(rc, 0, "{leaf}: {err}");
+                    assert_eq!(ktav::cabi::loads(&out).unwrap(), wire);
+                }
+            }
+        }
+    }
+    for json in [
+        format!("{}null{}", "[".repeat(131), "]".repeat(131)),
+        format!("{}true{}", r#"{"k":"#.repeat(131), "}".repeat(131)),
+        "[] false".into(),
+    ] {
+        let (rc, out, err) = call(lib, b"ktav_dumps", json.as_bytes());
+        assert_eq!(rc, 1);
+        assert!(out.is_empty());
+        assert_eq!(err, ktav::cabi::dumps(json.as_bytes()).unwrap_err());
+        assert!(
+            err.contains(if json.starts_with("[]") {
+                "trailing characters"
+            } else {
+                "nesting limit exceeded"
+            }),
+            "{err}"
+        );
+    }
 }

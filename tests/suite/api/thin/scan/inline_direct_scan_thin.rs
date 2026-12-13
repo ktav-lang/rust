@@ -371,3 +371,99 @@ fn reopened_inline_key_merges_in_from_str() {
     let v: serde_json::Value = ktav::from_str("a: {x: 1}\na.y: 2\n").unwrap();
     assert_eq!(v, serde_json::json!({"a": {"x": 1, "y": 2}}));
 }
+
+#[test]
+fn quoted_structural_keys_and_escaped_delimiters_agree() {
+    for quote in ['"', '\'', '`'] {
+        for n in 0..=8 {
+            for token in [",", "[", "]", "{", "}"] {
+                let key = format!("雪.{token}:😀");
+                let slashes = "\\".repeat(n);
+                let encoded = format!("{slashes}{}tail", if n % 2 == 1 { token } else { "" });
+                let decoded = format!(
+                    "{}{}tail",
+                    "\\".repeat(n / 2),
+                    if n % 2 == 1 { token } else { "" }
+                );
+                let src = format!("cfg: [{{{quote}{key}{quote}:: {encoded}, keep: true}}]");
+                let tree = ktav::parse(&src).unwrap();
+                assert_eq!(ktav::parse_strict(&src).unwrap(), tree);
+                assert_eq!(ktav::parse(&ktav::format_str(&src).unwrap()).unwrap(), tree);
+                assert_eq!(
+                    collect(&src).unwrap(),
+                    vec![
+                        Ev::BeginObject,
+                        Ev::Key("cfg".into()),
+                        Ev::BeginArray,
+                        Ev::BeginObject,
+                        Ev::Key(key.clone()),
+                        Ev::Str(decoded.clone()),
+                        Ev::Key("keep".into()),
+                        Ev::Bool(true),
+                        Ev::EndObject,
+                        Ev::EndArray,
+                        Ev::EndObject
+                    ]
+                );
+                let json: serde_json::Value = ktav::from_str(&src).unwrap();
+                assert_eq!(json["cfg"][0][&key], decoded);
+                let out =
+                    ktav::edit::edit_value(&src, "cfg.0.keep", &ktav::Value::Bool(false)).unwrap();
+                assert_eq!(out, src.replace("keep: true", "keep: false"));
+            }
+        }
+    }
+}
+
+#[test]
+fn bad_escape_precedes_missing_closer_at_original_byte_offset() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for quote in ['"', '\'', '`'] {
+            for closed in [false, true] {
+                let prefix = format!("\u{feff}## до{eol}  cfg: {{{quote}a,b{quote}: [雪😀");
+                let end = if closed { "]}" } else { "" };
+                let src = format!("{prefix}{}{end}", r"\t");
+                let start = prefix.len() as u32;
+                for err in [
+                    ktav::parse(&src).unwrap_err(),
+                    ktav::parse_strict(&src).unwrap_err(),
+                    collect(&src).unwrap_err(),
+                    ktav::format_str(&src).unwrap_err(),
+                    ktav::from_str::<serde_json::Value>(&src).unwrap_err(),
+                ] {
+                    assert!(
+                        matches!(&err, Error::Structured(ErrorKind::BadEscapeSequence {line:2,span,..}) if span.start == start && span.end == start + 2),
+                        "{src:?}: {err:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn integer_edges_distinguish_strings_from_lossy_numbers() {
+    for token in [
+        "-9223372036854775809",
+        "-9223372036854775808",
+        "-9223372036854775807",
+        "9223372036854775806",
+        "9223372036854775807",
+        "9223372036854775808",
+        "-0",
+        "+1",
+    ] {
+        let src = format!("k: [{token}]");
+        let expected = match token.parse::<i64>() {
+            Ok(i) => Ev::Integer(i.to_string()),
+            Err(_) => Ev::Str(token.into()),
+        };
+        assert_eq!(collect(&src).unwrap()[3], expected);
+        let tree = ktav::parse(&src).unwrap();
+        if matches!(token, "-0" | "+1") {
+            assert!(ktav::parse_strict(&src).is_err());
+        } else {
+            assert_eq!(ktav::parse_strict(&src).unwrap(), tree);
+        }
+    }
+}

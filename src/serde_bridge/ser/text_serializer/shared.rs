@@ -27,6 +27,16 @@ pub(super) fn write_indent(out: &mut String, level: usize) {
     }
 }
 
+pub(super) fn write_key(out: &mut String, key: &str, first: bool) -> Result<()> {
+    if key.is_empty() {
+        return Err(Error::Unrepresentable(
+            crate::error::ReasonCode::EmptyKeyName,
+        ));
+    }
+    crate::render::helpers::push_escaped_key_segment(key, first, out);
+    Ok(())
+}
+
 pub(super) fn needs_raw_marker(s: &str) -> bool {
     crate::render::helpers::needs_raw_marker(s)
 }

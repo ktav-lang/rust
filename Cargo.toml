@@ -46,7 +46,7 @@ serde = { version = "1", features = ["derive"] }
 # object key order stable on the ABI wire; `arbitrary_precision` keeps
 # integers beyond 64 bits lossless. The dev-dependency entry below stays:
 # the test suite needs serde_json regardless of the feature.
-serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"], optional = true }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"], optional = true }
 indexmap = { version = "2", features = ["serde"] }
 rustc-hash = "2"
 itoa = "1"
