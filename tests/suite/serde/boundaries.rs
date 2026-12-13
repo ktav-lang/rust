@@ -116,6 +116,33 @@ fn enum_payloads_and_nested_structures() {
 }
 
 #[test]
+fn fixed_sequences_consume_only_their_own_closer() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Batch {
+        points: Vec<(i16, i16)>,
+        empty: [u8; 0],
+        tail: bool,
+    }
+    let src = "points: [[1, 2], [3, 4]]\nempty: []\ntail: true";
+    let expected = Batch {
+        points: vec![(1, 2), (3, 4)],
+        empty: [],
+        tail: true,
+    };
+    assert_eq!(from_str::<Batch>(src).unwrap(), expected);
+    assert_eq!(from_value::<Batch>(parse(src).unwrap()).unwrap(), expected);
+    for src in ["[1]", "[1, 2, 3]"] {
+        reject::<(u8, u8)>(src);
+        reject::<[u8; 2]>(src);
+        reject::<Choice>(&format!("{{Point: {src}}}"));
+        assert!(from_str::<(u8, u8)>(src).is_err());
+        assert!(from_value::<(u8, u8)>(parse(src).unwrap()).is_err());
+    }
+    reject::<Pair>("[1, true, false]");
+    reject::<[u8; 0]>("[1]");
+}
+
+#[test]
 fn scalar_types_and_invalid_coercions() {
     in_contexts('😀');
     in_contexts(true);

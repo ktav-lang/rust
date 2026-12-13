@@ -117,6 +117,23 @@ impl<'a, 'e, 'c> EventDeserializer<'a, 'e, 'c> {
         Self { cursor }
     }
 
+    // Кортежи читают ровно N элементов, Vec дополнительно запрашивает None.
+    // Закрывающий маркер в обоих случаях потребляет владелец массива.
+    fn visit_array<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value> {
+        let value = visitor.visit_seq(EventSeq {
+            cursor: self.cursor,
+        })?;
+        match self.cursor.peek() {
+            Some(Event::EndArray) => {
+                self.cursor.next();
+                Ok(value)
+            }
+            _ => Err(<Error as de::Error>::custom(
+                "unexpected trailing array elements",
+            )),
+        }
+    }
+
     #[inline(never)]
     fn parse_error(s: &str, type_name: &'static str) -> Error {
         <Error as de::Error>::custom(format!("failed to parse '{}' as {}", s, type_name))
@@ -160,9 +177,7 @@ impl<'de, 'e, 'c> Deserializer<'de> for EventDeserializer<'de, 'e, 'c> {
             Some(Event::BeginObject) => visitor.visit_map(EventMap {
                 cursor: self.cursor,
             }),
-            Some(Event::BeginArray) => visitor.visit_seq(EventSeq {
-                cursor: self.cursor,
-            }),
+            Some(Event::BeginArray) => self.visit_array(visitor),
             other => Err(<Error as de::Error>::custom(format!(
                 "deserialize_any: unexpected event {:?}",
                 other
@@ -359,9 +374,7 @@ impl<'de, 'e, 'c> Deserializer<'de> for EventDeserializer<'de, 'e, 'c> {
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         match self.cursor.next() {
-            Some(Event::BeginArray) => visitor.visit_seq(EventSeq {
-                cursor: self.cursor,
-            }),
+            Some(Event::BeginArray) => self.visit_array(visitor),
             other => Err(<Error as de::Error>::custom(format!(
                 "expected array, got {:?}",
                 other
@@ -484,10 +497,7 @@ impl<'de, 'e, 'c> SeqAccess<'de> for EventSeq<'de, 'e, 'c> {
     #[inline(always)]
     fn next_element_seed<T: DeserializeSeed<'de>>(&mut self, seed: T) -> Result<Option<T::Value>> {
         match self.cursor.peek() {
-            Some(Event::EndArray) => {
-                self.cursor.next();
-                Ok(None)
-            }
+            Some(Event::EndArray) => Ok(None),
             _ => seed
                 .deserialize(EventDeserializer::new(self.cursor))
                 .map(Some),
