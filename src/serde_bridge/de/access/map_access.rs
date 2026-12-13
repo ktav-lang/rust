@@ -1,6 +1,6 @@
 //! `MapAccess` over a `Value::Object`.
 
-use serde::de::{self, DeserializeSeed, MapAccess};
+use serde::de::{self, DeserializeSeed, MapAccess, Visitor};
 
 use crate::error::{Error, Result};
 use crate::value::{ObjectMap, Scalar, Value};
@@ -14,11 +14,18 @@ pub(super) struct MapDe {
 }
 
 impl MapDe {
-    pub(super) fn new(obj: ObjectMap) -> Self {
-        Self {
+    pub(super) fn visit<'de, V: Visitor<'de>>(obj: ObjectMap, visitor: V) -> Result<V::Value> {
+        let mut map = Self {
             iter: obj.into_iter(),
             next_value: None,
+        };
+        let value = visitor.visit_map(&mut map)?;
+        if map.next_value.is_some() || map.iter.len() != 0 {
+            return Err(<Error as de::Error>::custom(
+                "unexpected trailing object entries",
+            ));
         }
+        Ok(value)
     }
 }
 
@@ -26,6 +33,11 @@ impl<'de> MapAccess<'de> for MapDe {
     type Error = Error;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>> {
+        if self.next_value.is_some() {
+            return Err(<Error as de::Error>::custom(
+                "expected a value before the next key",
+            ));
+        }
         match self.iter.next() {
             Some((key, value)) => {
                 self.next_value = Some(value);

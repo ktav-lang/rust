@@ -88,7 +88,7 @@ impl<'de> Deserializer<'de> for ValueDeserializer {
             }
             Value::String(s) => visitor.visit_string(s.into_string()),
             Value::Array(items) => Self::visit_array(items, visitor),
-            Value::Object(obj) => visitor.visit_map(MapDe::new(obj)),
+            Value::Object(obj) => MapDe::visit(obj, visitor),
         }
     }
 
@@ -289,7 +289,7 @@ impl<'de> Deserializer<'de> for ValueDeserializer {
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         match self.value {
-            Value::Object(obj) => visitor.visit_map(MapDe::new(obj)),
+            Value::Object(obj) => MapDe::visit(obj, visitor),
             other => Err(<Error as de::Error>::custom(format!(
                 "expected an object, got {}",
                 describe(&other)

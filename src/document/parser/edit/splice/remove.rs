@@ -4,13 +4,12 @@
 //! сохраняет родителя пустым контейнером (семантика `a: {}`).
 //! Внутренние комментарии удаляемого контейнера — typed Unsupported.
 
-use super::ops::{line_end_with_eol, line_start, node_at, path_get, unsupported, value_at, verify};
+use super::ops::{line_end_with_eol, line_start, node_at, unsupported, value_at, verify};
 use super::tree::{self, Kind, Node, Slot};
 use super::{collect_multiline_scalar_ranges, has_comment_line, parse_index};
 use crate::edit::EditError;
 use crate::error::Span;
 use crate::parser::inline::{has_quote_bytes, split_top_level, InlineBody, InlineBounds};
-use crate::render::helpers::push_escaped_key_segment;
 use crate::value::Value;
 use crate::whitespace::is_ktav_whitespace;
 
@@ -38,8 +37,8 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
     } else {
         None
     };
-    let (from, to, stripped_lead) = match &inline {
-        Some(range) => (range.cut.start, range.cut.end, false),
+    let (from, to) = match &inline {
+        Some(range) => (range.cut.start, range.cut.end),
         None => removal_range(text, slot),
     };
     // Комментарии внутри удаляемого диапазона (вне multiline-данных
@@ -97,106 +96,34 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
     if matches_expected(&result, &expected) {
         return Ok(result);
     }
-    if let Some(range) = inline {
-        // Восстанавливаем только dotted-префикс пары, не поглощая запятую.
-        let Slot::Pair { colon, .. } = slot else {
-            return Err(unsupported("cannot preserve inline array after removal"));
-        };
-        let key = &text[range.part.start..colon as usize];
-        let parts = crate::parser::inline::split_key_path(key);
-        if parts.len() < 2 {
-            return Err(unsupported("cannot preserve inline object after removal"));
-        }
-        let last = parts[parts.len() - 1];
-        let prefix = key[..key.len() - last.len() - 1].trim_end_matches(is_ktav_whitespace);
-        let mut retained = text.to_owned();
-        retained.replace_range(range.part, &format!("{prefix}: {{}}"));
-        verify(&retained, &expected)?;
-        return Ok(retained);
+    // Восстанавливаем физический dotted-префикс, даже если reopen снял слот предка.
+    let (colon, end) = match slot {
+        Slot::Pair { colon, body } => (colon as usize, body.1 as usize),
+        Slot::Block {
+            anchor: Some(colon),
+            end,
+            ..
+        } => (colon as usize, end as usize),
+        _ => return Err(unsupported("cannot preserve array after removal")),
+    };
+    let (start, end) = match inline {
+        Some(range) => (range.part.start, range.part.end),
+        None => (
+            line_start(text, colon).max(crate::parser::leading_bom_len(text)),
+            end,
+        ),
+    };
+    let key = &text[start..colon];
+    let parts = crate::parser::inline::split_key_path(key);
+    if parts.len() < 2 {
+        return Err(unsupported("cannot preserve object after removal"));
     }
-    // Материализация опустевшей цепочки dotted-предков: без неё
-    // удаление единственного `a.b: 1` стёрло бы самого предка `a`,
-    // а no-prune требует `a: {}`.
-    let mut materialized: Option<String> = None;
-    let ancestors: Vec<&str> = parents.iter().map(|s| s.as_ref()).collect();
-    if !ancestors.is_empty() {
-        let mut emptied_from = None;
-        for start in 0..ancestors.len() {
-            let all_empty = (start..ancestors.len()).all(|k| {
-                matches!(
-                    path_get(&expected, &ancestors[..=k]),
-                    Some(Value::Object(o)) if o.is_empty()
-                )
-            });
-            if all_empty {
-                emptied_from = Some(start);
-                break;
-            }
-        }
-        if let Some(m) = emptied_from {
-            // Внешний опустевший предок — синтетический (реальный
-            // блок сохраняет фигурные скобки); путь от КОРНЯ.
-            let synthetic = node_at(&root, &ancestors[..=m])
-                .ok()
-                .and_then(|n| n.slot())
-                .is_none();
-            // dotted-ключ отсчитывается от ближайшего реального
-            // контейнера (последний slotted-предок), не от корня.
-            let mut container_depth = 0usize;
-            for i in 0..ancestors.len() {
-                if node_at(&root, &ancestors[..=i])
-                    .ok()
-                    .and_then(|n| n.slot())
-                    .is_some()
-                {
-                    container_depth = i + 1;
-                }
-            }
-            if synthetic && m >= container_depth {
-                let lead_len = if !stripped_lead {
-                    0
-                } else if text[from..].starts_with("\r\n") {
-                    2
-                } else {
-                    1
-                };
-                let line_start_off = from + lead_len;
-                let indent_end = text[line_start_off..]
-                    .find(|c: char| !is_ktav_whitespace(c))
-                    .map_or(line_start_off, |i| line_start_off + i);
-                let indent = &text[line_start_off..indent_end];
-                let mut key = String::new();
-                for (i, seg) in ancestors[container_depth..].iter().enumerate() {
-                    if i > 0 {
-                        key.push('.');
-                    }
-                    push_escaped_key_segment(seg, false, &mut key);
-                }
-                // Строка занимает ЦЕЛИКОМ диапазон удалённой: ведущий
-                // терминатор (съеденный при хвосте без финального EOL)
-                // и хвостовой терминатор диапазона берутся из исходных
-                // байтов — границы строк и финальный EOL сохраняются.
-                let bytes = text.as_bytes();
-                let mut rep = String::new();
-                rep.push_str(&text[from..line_start_off]);
-                rep.push_str(indent);
-                rep.push_str(&key);
-                rep.push_str(": {}");
-                if bytes[to - 1] == b'\n' || bytes[to - 1] == b'\r' {
-                    let tstart = if bytes[to - 1] == b'\n' && to >= 2 && bytes[to - 2] == b'\r' {
-                        to - 2
-                    } else {
-                        to - 1
-                    };
-                    rep.push_str(&text[tstart..to]);
-                }
-                materialized = Some(rep);
-            }
-        }
-    }
-    if let Some(rep) = materialized {
-        result.insert_str(from, &rep);
-    }
+    let last = parts[parts.len() - 1];
+    let prefix = key[..key.len() - last.len() - 1].trim_end_matches(is_ktav_whitespace);
+    result.clear();
+    result.push_str(&text[..start + prefix.len()]);
+    result.push_str(": {}");
+    result.push_str(&text[end..]);
     verify(&result, &expected)?;
     Ok(result)
 }
@@ -208,7 +135,7 @@ fn matches_expected(candidate: &str, expected: &Value) -> bool {
 }
 
 /// Диапазон удаления: [from, to) в исходнике.
-fn removal_range(text: &str, slot: Slot) -> (usize, usize, bool) {
+fn removal_range(text: &str, slot: Slot) -> (usize, usize) {
     let (anchor, end) = match slot {
         Slot::Pair { colon, body } => (colon as usize, body.1 as usize),
         Slot::Item { start, body } => (start as usize, body.1 as usize),
@@ -222,7 +149,6 @@ fn removal_range(text: &str, slot: Slot) -> (usize, usize, bool) {
     let to = line_end_with_eol(text, end);
     // Хвост без финального EOL: съедаем и предыдущий терминатор,
     // чтобы отсутствие финального EOL документа сохранилось.
-    let mut stripped_lead = false;
     if to == text.len() && !text[from..to].ends_with(['\n', '\r']) {
         let bytes = text.as_bytes();
         if from > 0 && bytes[from - 1] == b'\n' {
@@ -230,13 +156,11 @@ fn removal_range(text: &str, slot: Slot) -> (usize, usize, bool) {
             if from > 0 && bytes[from - 1] == b'\r' {
                 from -= 1;
             }
-            stripped_lead = true;
         } else if from > 0 && bytes[from - 1] == b'\r' {
             from -= 1;
-            stripped_lead = true;
         }
     }
-    (from, to, stripped_lead)
+    (from, to)
 }
 
 struct InlineRemoval {
