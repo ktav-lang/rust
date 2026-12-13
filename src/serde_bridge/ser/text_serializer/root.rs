@@ -58,6 +58,12 @@ impl<'a> ser::Serializer for RootSer<'a> {
     fn serialize_i64(self, _: i64) -> Result<()> {
         Err(scalar_root_err())
     }
+    fn serialize_i128(self, _: i128) -> Result<()> {
+        Err(scalar_root_err())
+    }
+    fn serialize_u128(self, _: u128) -> Result<()> {
+        Err(scalar_root_err())
+    }
     fn serialize_u8(self, _: u8) -> Result<()> {
         Err(scalar_root_err())
     }
