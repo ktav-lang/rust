@@ -950,6 +950,42 @@ fn loads_fixture_and_exercises_the_abi() {
 }
 
 fn check_wire_depth(lib: &libloading::Library) {
+    for depth in 128..=131 {
+        for (leaf, tagged) in [
+            ("1", r#"{"$i":"1"}"#),
+            ("-2", r#"{"$i":"-2"}"#),
+            ("1.5", r#"{"$f":"1.5"}"#),
+            ("true", "true"),
+            ("null", "null"),
+            (r#""雪""#, r#""雪""#),
+        ] {
+            let wrap = |v: &str| format!("{}{v}{}", "[".repeat(depth), "]".repeat(depth));
+            let canonical = wrap(tagged);
+            for input in [wrap(leaf), canonical.clone()] {
+                let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
+                if depth + usize::from(leaf != tagged) > 130 {
+                    assert_eq!(rc, 1, "{depth} {leaf}");
+                    assert!(out.is_empty());
+                    assert!(err.contains("nesting limit exceeded"), "{err}");
+                } else {
+                    assert_eq!(rc, 0, "{err}");
+                    let (rc, back, err) = call(lib, b"ktav_loads", &out);
+                    assert_eq!(rc, 0, "{err}");
+                    assert_eq!(back, canonical.as_bytes());
+                }
+            }
+        }
+    }
+    for (depth, leaf) in [(130, "1"), (130, "-1.5"), (131, "true")] {
+        let src = format!("{}{leaf}\n{}", "[\n".repeat(depth), "]\n".repeat(depth));
+        assert!(ktav::parse(&src).is_ok());
+        for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
+            let (rc, out, err) = call(lib, name, src.as_bytes());
+            assert_eq!(rc, 1);
+            assert!(out.is_empty());
+            assert!(err.contains("nesting limit exceeded"), "{err}");
+        }
+    }
     for depth in 125..=129 {
         for leaf in ["null", "true", "42", "1.25", "text", "{}", "[]"] {
             let src = format!("k: {}{leaf}{}", "[".repeat(depth), "]".repeat(depth));

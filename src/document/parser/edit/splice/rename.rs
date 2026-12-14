@@ -4,7 +4,7 @@
 //! индекс массива и noncontiguous-цели — Unsupported. Новый ключ
 //! кодируется общим эмиттером § 5.9.10 (bare/quoted + re-escape).
 
-use super::ops::{first_key_of, node_at, pair_key_range, unsupported, value_at, verify};
+use super::ops::{first_key_of, line_start, node_at, unsupported, value_at, verify};
 use super::tree::{self, Kind, Slot};
 use crate::edit::EditError;
 use crate::value::Value;
@@ -61,12 +61,17 @@ pub(super) fn apply<S: AsRef<str>>(
     let target = parent_node.child(key).ok_or(EditError::NotFound)?;
     // Слот Pair или Block с anchor (контейнер, открытый парой);
     // Item/Block без anchor — элемент массива.
-    let colon = match target.slot() {
-        Some(Slot::Pair { colon, .. }) => colon as usize,
+    let (key_start, colon) = match target.slot() {
+        Some(Slot::Pair {
+            key_start, colon, ..
+        }) => (key_start as usize, colon as usize),
         Some(Slot::Block {
             anchor: Some(colon),
             ..
-        }) => colon as usize,
+        }) => (
+            line_start(text, colon as usize).max(crate::parser::leading_bom_len(text)),
+            colon as usize,
+        ),
         Some(_) => {
             return Err(unsupported(
                 "rename of an Array element is not supported; only Object keys can be renamed",
@@ -79,10 +84,7 @@ pub(super) fn apply<S: AsRef<str>>(
             ))
         }
     };
-    let (key_start, key_end) = pair_key_range(text, colon);
-    if key_start >= key_end {
-        return Err(unsupported("internal: empty key range"));
-    }
+
     // Заменяется только ПОСЛЕДНИЙ сегмент dotted-ключа: префикс предков
     // (написание, кавычки, escapes, пробелы) сохраняется байт-в-байт.
     // Разбиение — СОБСТВЕННАЯ грамматика парсера (`split_key_path`):
@@ -91,12 +93,13 @@ pub(super) fn apply<S: AsRef<str>>(
     // целым сегментом без смешивания представлений. BOM-защита только
     // для первого ключа корня.
     let key_text = text
-        .get(key_start..key_end)
+        .get(key_start..colon)
         .ok_or_else(|| unsupported("internal: invalid key range"))?;
     let segments = crate::parser::inline::split_key_path(key_text);
     let last = segments
         .last()
         .ok_or_else(|| unsupported("internal: key without segments"))?;
+    let last = last.trim_matches(crate::whitespace::is_ktav_whitespace);
     let seg_start = last.as_ptr() as usize - key_text.as_ptr() as usize;
     let seg_end = seg_start + last.len();
     let abs_start = key_start + seg_start;

@@ -234,14 +234,6 @@ fn scan_inline_array_into<'a>(
     has_quotes: bool,
     transfers: &mut u64,
 ) -> Result<(), Error> {
-    if depth >= MAX_INLINE_DEPTH {
-        return Err(malformed(
-            line_num,
-            span,
-            "nesting depth exceeds limit (128)",
-        ));
-    }
-
     debug_assert!(input.starts_with('[') && input.ends_with(']'));
     let inner = &input[1..input.len() - 1];
     // Inline scan: LF/CR cannot occur here — the input is carved from
@@ -251,6 +243,14 @@ fn scan_inline_array_into<'a>(
         buf.push(Event::BeginArray);
         buf.push(Event::EndArray);
         return Ok(());
+    }
+    // Пустой массив — лист, как и в объектном парсере.
+    if depth >= MAX_INLINE_DEPTH {
+        return Err(malformed(
+            line_num,
+            span,
+            "nesting depth exceeds limit (128)",
+        ));
     }
 
     let segments = split_top_level(inner, line_num, span, InlineBody::Array, bounds, has_quotes)?;
