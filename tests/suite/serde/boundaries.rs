@@ -886,3 +886,80 @@ fn empty_map_and_struct_positions_round_trip() {
     assert!(to_string(&vec!["x\ry"]).is_err());
     assert!(to_string(&vec![f32::INFINITY]).is_err());
 }
+
+#[test]
+fn file_round_trip_and_io_envelope() {
+    let dir = std::env::temp_dir().join(format!("ktav-file-roundtrip-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("雪.ktav");
+    let value = Field {
+        value: vec!["first".to_owned(), "雪".to_owned()],
+    };
+    ktav::to_file(&value, &file).unwrap();
+    assert_eq!(
+        ktav::from_file::<Field<Vec<String>>, _>(&file).unwrap(),
+        value
+    );
+    let original = std::fs::read(&file).unwrap();
+    assert!(ktav::to_file(&vec![f64::INFINITY], &file).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    let error = ktav::to_file(&value, &dir).unwrap_err();
+    assert!(matches!(error, Error::Io(_)));
+    let envelope = ktav::ErrorEnvelope::from_error(&error, "");
+    let json: serde_json::Value = serde_json::from_str(&envelope.to_json()).unwrap();
+    assert_eq!(json["error"], "Io");
+    assert!(json["line"].is_null());
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn typed_key_conflicts_and_empty_stripped_data() {
+    for body in ["null", "true", "1.25", "[]", "[1, 2]", "word"] {
+        for source in [
+            format!("a: {body}\na: {{x: 1}}"),
+            format!("{{a: {body}, a: {{x: 1}}}}"),
+            format!("a: {body}\na.x: 1"),
+        ] {
+            for err in [
+                parse(&source).unwrap_err(),
+                ktav::format_str(&source).unwrap_err(),
+                from_str::<serde_json::Value>(&source).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(
+                        err,
+                        Error::Structured(ktav::ErrorKind::KeyPathConflict { .. })
+                    ),
+                    "{source}: {err}"
+                );
+            }
+        }
+    }
+    for eol in ["\r", "\n", "\r\n"] {
+        let source = format!("value: ({eol}\t\u{3000}{eol})");
+        assert_eq!(from_str::<Field<String>>(&source).unwrap().value, "");
+        assert_eq!(
+            from_value::<Field<String>>(parse(&source).unwrap())
+                .unwrap()
+                .value,
+            ""
+        );
+    }
+}
+
+#[test]
+fn control_characters_in_map_keys_round_trip_on_both_writers() {
+    for key in [
+        "x.\u{7f}",
+        "a\u{1f}:b",
+        "a\t\\b",
+        "x\\\u{3000}y",
+        "\u{b}edge\u{c}",
+    ] {
+        let map = BTreeMap::from([(key.to_owned(), true)]);
+        document(&map);
+        let canonical = ktav::emit_canonical(&to_value(&map).unwrap()).unwrap();
+        assert_eq!(from_str::<BTreeMap<String, bool>>(&canonical).unwrap(), map);
+    }
+}

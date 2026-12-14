@@ -188,3 +188,23 @@ fn check_quoted_key(raw: &str) -> KeyValidity {
     }
     KeyValidity::Valid
 }
+
+#[test]
+fn escaped_length_only_combines_a_valid_surrogate_pair() {
+    for (text, width) in [
+        (r"\", 1),
+        (r"\u1", 2),
+        (r"\uZZZZ", 2),
+        (r"\uD800", 6),
+        (r"\uD800xxxxxx", 6),
+        (r"\uD800\xDC00", 6),
+        (r"\uD800\uZZZZ", 6),
+        (r"\uD800\uDBFF", 6),
+        (r"\uD800\uDC00", 12),
+        (r"\uDBFF\uDFFF", 12),
+        (r"\uDC00\uDC00", 6),
+    ] {
+        let input = format!("雪{text}");
+        assert_eq!(escaped_len(input.as_bytes(), "雪".len()), width, "{text}");
+    }
+}

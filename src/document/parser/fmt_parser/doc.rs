@@ -189,3 +189,14 @@ pub(super) fn trim_trailing_blanks(mut trivia: Vec<TriviaLine>) -> Vec<TriviaLin
     }
     trivia
 }
+
+#[test]
+fn stamp_round_trip_preserves_scalar_kinds_and_nested_order() {
+    let value = crate::parse("{z: [null, false, 2, 1.5, word, {b: 1, a: 2}], a: []}").unwrap();
+    let plain = to_plain_value(&stamp(value.clone()));
+    assert_eq!(plain, value);
+    assert_eq!(
+        crate::emit_canonical(&plain).unwrap(),
+        crate::emit_canonical(&value).unwrap()
+    );
+}

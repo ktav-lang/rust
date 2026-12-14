@@ -522,3 +522,10 @@ mod scalar_edges {
         assert_eq!(parse_float_value("1_2.5"), Some(12.5));
     }
 }
+
+#[test]
+fn uncached_owned_children() {
+    super::check_uncached_children(|input, span, bounds| {
+        parse_inline_value_raw(input, 3, span, 0, false, bounds, false).map(drop)
+    });
+}

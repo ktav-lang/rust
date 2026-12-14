@@ -136,3 +136,15 @@ pub(super) fn needs_raw_marker(body: &str) -> bool {
 
 // Number grammar matching now delegated to crate::parser::classify
 // (matches_integer_grammar / matches_float_grammar).
+
+#[test]
+fn writer_rejects_non_finite_while_diagnostic_keeps_spelling() {
+    for body in ["NaN", "inf", "-inf", "1e400"] {
+        assert_eq!(canonical_float(body), body);
+        assert_eq!(
+            canonical_float_checked(body).unwrap_err().reason_code(),
+            Some(ReasonCode::NonFiniteFloat)
+        );
+    }
+    assert_eq!(canonical_float_checked("invalid").unwrap(), "invalid");
+}
