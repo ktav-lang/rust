@@ -16,7 +16,7 @@
 #[path = "ktav-fmt/replace.rs"]
 mod replace;
 
-use std::fs;
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -82,10 +82,10 @@ fn main() -> ExitCode {
     for path in &paths {
         let is_stdin = path.as_os_str() == "-";
 
-        let original = if is_stdin {
+        let (original, snapshot) = if is_stdin {
             let mut buf = String::new();
             match io::stdin().read_to_string(&mut buf) {
-                Ok(_) => buf,
+                Ok(_) => (buf, None),
                 Err(e) => {
                     diagnostic!("ktav-fmt: reading stdin: {e}");
                     had_error = true;
@@ -93,8 +93,13 @@ fn main() -> ExitCode {
                 }
             }
         } else {
-            match fs::read_to_string(path) {
-                Ok(s) => s,
+            match File::open(path).and_then(|mut file| {
+                let meta = file.metadata()?;
+                let mut text = String::new();
+                file.read_to_string(&mut text)?;
+                Ok((text, Some(meta)))
+            }) {
+                Ok(input) => input,
                 Err(e) => {
                     diagnostic!("ktav-fmt: {}: {e}", path.display());
                     had_error = true;
@@ -129,16 +134,16 @@ fn main() -> ExitCode {
                 }
             }
             Mode::InPlace => {
-                if is_stdin {
-                    if let Err(e) = io::stdout().write_all(formatted.as_bytes()) {
-                        diagnostic!("ktav-fmt: writing stdout: {e}");
-                        had_error = true;
+                if let Some(meta) = snapshot {
+                    if formatted != original {
+                        if let Err(e) = replace::save(path, &meta, &original, &formatted) {
+                            diagnostic!("ktav-fmt: {}: {e}", path.display());
+                            had_error = true;
+                        }
                     }
-                } else if formatted != original {
-                    if let Err(e) = replace::save(path, &formatted) {
-                        diagnostic!("ktav-fmt: {}: {e}", path.display());
-                        had_error = true;
-                    }
+                } else if let Err(e) = io::stdout().write_all(formatted.as_bytes()) {
+                    diagnostic!("ktav-fmt: writing stdout: {e}");
+                    had_error = true;
                 }
             }
         }

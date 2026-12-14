@@ -12,17 +12,39 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Number of `##`-comment lines in `text` (by the same rule the parser
-/// uses: first non-whitespace chars are `##`).
-fn comment_count(text: &str) -> usize {
-    text.lines().filter(|l| l.trim().starts_with("##")).count()
-}
-
+// Для обычных строк; многострочные данные проверяем по точному значению и тексту отдельно.
 fn comment_lines(text: &str) -> Vec<&str> {
-    text.lines()
+    super::physical_lines(text)
         .map(str::trim)
         .filter(|l| l.starts_with("##"))
         .collect()
+}
+
+#[test]
+fn comment_positions_match_format_vectors() {
+    let Some(cases) = crate::format_edit() else {
+        return;
+    };
+    for [src, expected] in cases.comments {
+        assert_eq!(assert_comments_preserved(&src), expected);
+    }
+}
+
+#[test]
+fn comments_outside_multiline_do_not_absorb_data() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for (open, close) in [("(", ")"), ("((", "))")] {
+            let src = format!("\u{feff}## before{eol}k: {open}{eol}## payload{eol}{eol}last{eol}{close}{eol}## after");
+            let formatted = ktav::format_str(&src).unwrap();
+            let value = ktav::parse(&formatted).unwrap();
+            assert_eq!(
+                value.as_object().unwrap()["k"].as_str(),
+                Some("## payload\n\nlast")
+            );
+            let body = ktav::emit_canonical(&value).unwrap();
+            assert_eq!(formatted, format!("## before\n{body}## after\n"));
+        }
+    }
 }
 
 /// Asserts: every comment line in `src` reappears verbatim (same text,
@@ -32,11 +54,6 @@ fn assert_comments_preserved(src: &str) -> String {
     let formatted =
         ktav::format_str(src).unwrap_or_else(|e| panic!("format_str failed on {src:?}: {e}"));
 
-    assert_eq!(
-        comment_count(src),
-        comment_count(&formatted),
-        "comment count changed\nsrc:\n{src}\nformatted:\n{formatted}"
-    );
     assert_eq!(
         comment_lines(src),
         comment_lines(&formatted),

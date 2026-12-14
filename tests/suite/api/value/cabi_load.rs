@@ -949,6 +949,14 @@ fn check_wire_depth(lib: &libloading::Library) {
                 assert!(err.contains("reserved numeric tag"));
             }
         }
+        for input in crate::format_edit().unwrap().duplicates {
+            let direct = ktav::cabi::dumps(input.as_bytes()).unwrap_err();
+            let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
+            assert_eq!(rc, 1);
+            assert!(out.is_empty());
+            assert_eq!(direct, err);
+            assert!(err.contains("duplicate JSON key"), "{err}");
+        }
         let edges = crate::edges().unwrap();
         for input in cases.reject_dumps.iter().chain(&edges.wire_errors) {
             let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());

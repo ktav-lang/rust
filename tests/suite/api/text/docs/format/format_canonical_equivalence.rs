@@ -58,13 +58,10 @@ fn collect_ktav_files(root: &Path, out: &mut Vec<PathBuf>) {
 /// ASCII/§3.3 whitespace-ish leading spaces/tabs) with `##`. Good
 /// enough for the corpus: fixtures use plain ASCII indentation.
 fn is_trivia_free(text: &str) -> bool {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    text.replace("\r\n", "\n")
-        .split_terminator(['\r', '\n'])
-        .all(|line| {
-            let trimmed = line.trim();
-            !trimmed.is_empty() && !trimmed.starts_with("##")
-        })
+    super::physical_lines(text).all(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with("##")
+    })
 }
 
 #[test]
@@ -124,12 +121,9 @@ fn format_matches_emit_canonical_for_trivia_free_documents() {
         if !is_trivia_free(&text) {
             continue;
         }
-        let Ok(value) = ktav::parse(&text) else {
-            continue;
-        };
-        let Ok(canonical) = ktav::emit_canonical(&value) else {
-            continue;
-        };
+        let value = ktav::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let canonical =
+            ktav::emit_canonical(&value).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let formatted = ktav::format_str(&text).unwrap_or_else(|e| {
             panic!(
                 "format_str failed on trivia-free fixture {}: {e}",

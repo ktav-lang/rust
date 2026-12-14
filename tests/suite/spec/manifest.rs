@@ -135,6 +135,21 @@ pub(crate) fn load_and_enforce(tests_root: &Path) -> RunnerManifest {
         }
     }
     let declared_names: BTreeSet<String> = declared.keys().cloned().collect();
+    let supported = [
+        "valid",
+        "invalid",
+        "strict-lossy",
+        "unrepresentable",
+        "parseable-unrepresentable",
+    ];
+    assert_eq!(
+        declared_names,
+        supported
+            .into_iter()
+            .map(String::from)
+            .collect::<BTreeSet<_>>(),
+        "каждой категории нужен обработчик"
+    );
     let missing: Vec<&String> = declared_names.difference(&present).collect();
     let unknown: Vec<&String> = present.difference(&declared_names).collect();
     assert!(

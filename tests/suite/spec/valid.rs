@@ -267,11 +267,6 @@ fn valid_fixtures_canonical_emit() {
             .parent()
             .unwrap()
             .join(format!("{}.canonical.ktav", stem));
-        // Not all fixtures have canonical files yet — skip if missing.
-        if !canonical_path.exists() {
-            continue;
-        }
-
         let rel_path = ktav_path.strip_prefix(&root).unwrap_or(ktav_path);
         let rel = rel_path.display();
         let text = match fs::read_to_string(ktav_path) {

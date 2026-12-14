@@ -634,6 +634,40 @@ mod boundary_tests {
     use super::*;
 
     #[test]
+    fn eof_and_invalid_escape_agree_with_and_without_bounds() {
+        let mut pairs = Vec::new();
+        for quote in ['"', '\'', '`'] {
+            let prefix = format!("{{{quote}a,b{quote}: [1, 2], ");
+            for tail in ["\u{3000}", "key.\t", "key.\u{a0}", "b: [x\\]", "b: [x\\,y"] {
+                let src = format!("{prefix}{tail}");
+                let span = Span::new(0, u32::try_from(src.len()).unwrap());
+                for result in [
+                    scan_inline_closer(&src, b'{', b'}', 3, span),
+                    scan_inline_closer_with_bounds(&src, b'{', b'}', 3, span, &mut pairs),
+                ] {
+                    assert!(matches!(result, InlineCloserScan::NotFound), "{src:?}");
+                }
+                assert!(pairs.is_empty());
+            }
+            for tail in [r"b: [雪\q}", r"b: {c: \q]", r"b: x\q"] {
+                let src = format!("{prefix}{tail}");
+                let start = 7 + u32::try_from(src.find('\\').unwrap()).unwrap();
+                let span = Span::new(7, 7 + u32::try_from(src.len()).unwrap());
+                for result in [
+                    scan_inline_closer(&src, b'{', b'}', 3, span),
+                    scan_inline_closer_with_bounds(&src, b'{', b'}', 3, span, &mut pairs),
+                ] {
+                    assert!(
+                        matches!(result, InlineCloserScan::BadEscape(Error::Structured(ErrorKind::BadEscapeSequence {line: 3, span, ..})) if span.start == start && span.end == start + 2),
+                        "{src:?}"
+                    );
+                }
+                assert!(pairs.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn reused_bounds_belong_only_to_the_current_body() {
         let mut pairs = Vec::new();
         for invalid in ["", "{}", "[[1]", "[[1]}", r#"[[1], {"a": 2]"#] {

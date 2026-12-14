@@ -191,7 +191,11 @@ fn inline_root_layout_preserves_bom_comments_and_blank_line() {
     for (source, expected) in [
         (
             "\u{FEFF}  {x: 1}\n",
-            "\u{FEFF}  {\n    x: 1\n    y: ((\nfirst\nsecond\n    ))\n}\n",
+            "\u{FEFF}  {\n      x: 1\n      y: ((\nfirst\nsecond\n      ))\n  }\n",
+        ),
+        (
+            "  {x: 1}\n",
+            "  {\n      x: 1\n      y: ((\nfirst\nsecond\n      ))\n  }\n",
         ),
         (
             "## lead {\n{x: 1}\n",

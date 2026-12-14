@@ -14,3 +14,19 @@ mod format_idempotent;
 
 #[path = "format/format_scalar_prefix_case.rs"]
 mod format_scalar_prefix_case;
+
+fn physical_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+        let (line, tail) = rest.split_at(end);
+        rest = tail
+            .strip_prefix("\r\n")
+            .or_else(|| tail.strip_prefix(['\r', '\n']))
+            .unwrap_or(tail);
+        Some(line)
+    })
+}

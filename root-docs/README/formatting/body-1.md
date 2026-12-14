@@ -26,6 +26,10 @@ collapses to exactly one, and blank padding just inside a bracket is
 dropped. That is what makes the transform a fixed point: formatting
 already-formatted output never changes it again.
 
+Key order is never changed. Canonical form has no sorting rule
+(§ 5.9), and reordering keys would make review diffs worse, not
+better — this is a spelling normaliser, not a refactoring tool.
+
 >>>>> lang=ru
 ## Форматирование — каноническое написание, комментарии на месте
 
@@ -54,6 +58,11 @@ server: {
 выбрасывается. Именно это делает преобразование неподвижной точкой:
 форматирование уже отформатированного вывода больше ничего не меняет.
 
+Порядок ключей не меняется никогда. У канонической формы нет правила
+сортировки (§ 5.9), а перестановка ключей ухудшила бы диффы на ревью,
+а не улучшила: это нормализатор написания, а не инструмент
+рефакторинга.
+
 >>>>> lang=zh
 ## 格式化 —— 规范写法,注释保留
 
@@ -78,4 +87,7 @@ server: {
 空行作为分组提示保留,但连续两行及以上会折叠为恰好一行,紧贴括号内侧
 的空行填充会被丢弃。正是这一点让该变换成为不动点:对已格式化的输出再
 次格式化不会再有任何改变。
+
+键序永不改变。规范形式没有排序规则(§ 5.9),而重排键只会让评审差异
+更糟,而非更好 —— 这是写法规范化工具,不是重构工具。
 
