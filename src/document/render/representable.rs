@@ -276,3 +276,28 @@ mod tests {
         assert!(check_representable(&Value::Array(Vec::new())).is_ok());
     }
 }
+
+#[test]
+fn path_attachment_preserves_unrelated_errors_and_coercion() {
+    let value = Value::Array(vec![
+        Value::Null,
+        Value::Bool(false),
+        Value::Integer("7".into()),
+        Value::Float("1e400".into()),
+    ]);
+    assert!(check_representable_with(&value, true).is_ok());
+    assert_eq!(
+        check_representable_with(&value, false)
+            .unwrap_err()
+            .reason_code(),
+        Some(ReasonCode::NonFiniteFloat)
+    );
+    assert!(
+        matches!(attach_path(&value,Error::Message("other".into()),false),Error::Message(m) if m == "other")
+    );
+    let err = Error::Unrepresentable(ReasonCode::CRByte);
+    assert!(matches!(
+        attach_path(&value, err, true),
+        Error::Unrepresentable(ReasonCode::CRByte)
+    ));
+}

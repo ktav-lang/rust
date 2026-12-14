@@ -461,3 +461,11 @@ fn scan_inline_value_trimmed<'a>(
         Cow::Borrowed(b) => classify_inline_scalar(b, line_num, span, bump),
     }
 }
+
+#[test]
+fn uncached_event_children() {
+    crate::parser::inline::check_uncached_children(|input, span, bounds| {
+        let bump = Bump::new();
+        scan_inline_value_trimmed(input, 3, span, 0, &bump, bounds, false).map(drop)
+    });
+}

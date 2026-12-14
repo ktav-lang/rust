@@ -25,3 +25,40 @@ pub(crate) use scan::split::{
     scan_inline_closer, scan_inline_closer_with_bounds, split_top_level, InlineBody, InlineBounds,
     InlineCloserScan,
 };
+
+#[cfg(test)]
+pub(crate) fn check_uncached_children(
+    scan: impl Fn(&str, crate::Span, InlineBounds<'_>) -> Result<(), crate::Error>,
+) {
+    use crate::{Error, ErrorKind, Span};
+    for (body, expected) in [
+        ("{x: 1}", None),
+        ("[1, 2]", None),
+        ("{x: [1]}", None),
+        ("[", Some("UnterminatedInlineCompound")),
+        ("{a: 1", Some("UnterminatedInlineCompound")),
+        (r"{a: 雪\q", Some("BadEscapeSequence")),
+        (r"[雪\q", Some("BadEscapeSequence")),
+        ("{x: 1}tail", Some("MalformedInlineCompound")),
+        ("[1]tail", Some("MalformedInlineCompound")),
+    ] {
+        let top = format!("前{body}");
+        let input = &top["前".len()..];
+        let bounds = InlineBounds::over_at(&top, 4, &[]);
+        let span = bounds.source_span(input);
+        assert_eq!(span.start, 7);
+        let result = scan(input, span, bounds);
+        match (result, expected) {
+            (Ok(_), None) => {}
+            (Err(Error::Structured(error)), Some(code)) => {
+                assert_eq!(error.code_name(), code, "{body}");
+                if let ErrorKind::BadEscapeSequence { span, line, .. } = error {
+                    let start = 7 + u32::try_from(body.find('\\').unwrap()).unwrap();
+                    assert_eq!(line, 3);
+                    assert_eq!(span, Span::new(start, start + 2));
+                }
+            }
+            _ => panic!("unexpected uncached result: {body}"),
+        }
+    }
+}

@@ -159,3 +159,21 @@ pub(super) fn push_f32_item(out: &mut String, v: f32) -> Result<()> {
     out.push('\n');
     Ok(())
 }
+
+#[test]
+fn integral_mantissa_still_round_trips_as_float() {
+    for (input, expected) in [
+        ("0", "0.0"),
+        ("-0", "-0.0"),
+        ("1E+7", "1.0E+7"),
+        ("1.5e-9", "1.5e-9"),
+    ] {
+        let mut out = String::from("k: ");
+        push_float_body(&mut out, input);
+        assert_eq!(out, format!("k: {expected}"));
+        assert!(matches!(
+            crate::parse(&out).unwrap().as_object().unwrap()["k"],
+            crate::Value::Float(_)
+        ));
+    }
+}

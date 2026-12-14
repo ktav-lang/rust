@@ -530,3 +530,14 @@ mod escape_probe_tests {
         }
     }
 }
+
+#[test]
+fn mixed_unicode_and_controls_are_valid_json() {
+    for prefix in ["雪", "😀", "ascii"] {
+        let text = format!("{prefix}\n\r\t\u{8}\u{c}\0\u{1f}\\\"end");
+        let mut encoded = String::new();
+        push_json_escaped(&mut encoded, &text);
+        assert_eq!(serde_json::from_str::<String>(&encoded).unwrap(), text);
+        assert!(!encoded.chars().any(|c| c < ' '));
+    }
+}

@@ -477,3 +477,23 @@ pub(crate) fn decode_key_segment_at<'a>(
     }
     process_escapes_at(input, line_num, source_start)
 }
+
+#[test]
+fn escaped_and_quoted_key_boundaries() {
+    assert_eq!(split_key_path(r"a.b\"), ["a", r"b\"]);
+    for quote in ['\"', '\'', '`'] {
+        let input = format!(r"a\.b.{quote}雪.x{quote}");
+        assert_eq!(split_key_path(&input), [r"a\.b", &input[5..]]);
+        assert!(matches!(scan_unescaped_colon(&input), ColonScan::Absent));
+        let tail = format!("{quote}雪.x");
+        assert_eq!(split_key_path(&tail), [tail.as_str()]);
+        assert!(matches!(
+            scan_unescaped_colon(&tail),
+            ColonScan::UnterminatedQuote
+        ));
+        let paired = format!("{input}: ok");
+        assert!(
+            matches!(scan_unescaped_colon_slow(&paired), ColonScan::Found(i) if i == input.len())
+        );
+    }
+}

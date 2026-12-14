@@ -262,3 +262,42 @@ impl<'de> VariantAccess<'de> for KeyUnitVariant {
         ))
     }
 }
+
+#[cfg(test)]
+mod key_boundaries {
+    use super::*;
+    use serde::Deserialize;
+
+    #[test]
+    fn floating_keys_and_payload_variants() {
+        #[derive(Deserialize, Debug, PartialEq)]
+        enum Key {
+            Plain,
+            Pair(u8, u8),
+            Named { n: u8 },
+        }
+        for make in [KeyDeserializer::borrowed, |key| {
+            KeyDeserializer::local(Scalar::from(key))
+        }] {
+            assert_eq!(
+                f32::deserialize(make("-1.25")).unwrap().to_bits(),
+                (-1.25f32).to_bits()
+            );
+            assert_eq!(
+                f64::deserialize(make("2.5e2")).unwrap().to_bits(),
+                250f64.to_bits()
+            );
+            assert!(f32::deserialize(make("1_0")).is_err());
+            assert!(f64::deserialize(make("雪")).is_err());
+            assert_eq!(Key::deserialize(make("Plain")).unwrap(), Key::Plain);
+            assert!(Key::deserialize(make("Pair"))
+                .unwrap_err()
+                .to_string()
+                .contains("tuple variant"));
+            assert!(Key::deserialize(make("Named"))
+                .unwrap_err()
+                .to_string()
+                .contains("struct variant"));
+        }
+    }
+}

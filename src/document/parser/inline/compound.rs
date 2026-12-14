@@ -490,3 +490,42 @@ pub(crate) fn parse_float_value(s: &str) -> Option<f64> {
     }
     Some(val)
 }
+
+#[cfg(test)]
+mod scalar_edges {
+    use super::*;
+
+    #[test]
+    fn empty_key_empty_scalar_and_float_limits() {
+        let source = "{  : 2}";
+        assert!(matches!(
+            parse_inline_object(
+                source,
+                4,
+                Span::new(0, 7),
+                false,
+                InlineBounds::for_input(source)
+            ),
+            Err(Error::Structured(ErrorKind::EmptyKey { line: 4, .. }))
+        ));
+        assert_eq!(
+            classify_inline_scalar("", 1, Span::EMPTY, true).unwrap(),
+            Value::String("".into())
+        );
+        for token in ["1e400", "-1_0e4_00", "NaN", "N_aN", "x.y"] {
+            assert_eq!(parse_float_value(token), None, "{token}");
+            assert_eq!(
+                classify_inline_scalar(token, 1, Span::EMPTY, false).unwrap(),
+                Value::String(token.into())
+            );
+        }
+        assert_eq!(parse_float_value("1_2.5"), Some(12.5));
+    }
+}
+
+#[test]
+fn uncached_owned_children() {
+    super::check_uncached_children(|input, span, bounds| {
+        parse_inline_value_raw(input, 3, span, 0, false, bounds, false).map(drop)
+    });
+}

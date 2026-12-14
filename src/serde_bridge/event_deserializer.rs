@@ -651,3 +651,76 @@ impl<'de, 'e, 'c> VariantAccess<'de> for EventVariant<'de, 'e, 'c> {
         }
     }
 }
+
+#[cfg(test)]
+mod cursor_boundaries {
+    use super::*;
+    use serde::Deserialize;
+
+    #[test]
+    fn truncated_and_extra_closers_are_errors() {
+        for events in [
+            vec![],
+            vec![Event::BeginArray],
+            vec![
+                Event::BeginObject,
+                Event::Key("x"),
+                Event::BeginArray,
+                Event::EndArray,
+            ],
+            vec![Event::EndObject],
+            vec![Event::EndArray],
+        ] {
+            let mut cursor = EventCursor::new(&events);
+            let error = cursor.skip_value().unwrap_err();
+            assert!(error.to_string().contains("unexpected"));
+            assert!(cursor.peek().is_none());
+            assert!(cursor.next().is_none());
+            assert!(serde_json::Value::deserialize(EventDeserializer::new(&mut cursor)).is_err());
+        }
+        let events = [
+            Event::BeginArray,
+            Event::BeginObject,
+            Event::EndObject,
+            Event::EndArray,
+            Event::Bool(true),
+        ];
+        let mut cursor = EventCursor::new(&events);
+        cursor.skip_value().unwrap();
+        assert!(matches!(cursor.next(), Some(Event::Bool(true))));
+    }
+
+    #[test]
+    fn any_preserves_non_native_numeric_text() {
+        for (event, expected) in [
+            (
+                Event::Integer("18446744073709551615"),
+                serde_json::json!(u64::MAX),
+            ),
+            (
+                Event::Integer("18446744073709551616"),
+                serde_json::json!("18446744073709551616"),
+            ),
+            (
+                Event::Float("not-a-float"),
+                serde_json::json!("not-a-float"),
+            ),
+        ] {
+            let events = [event];
+            let mut cursor = EventCursor::new(&events);
+            assert_eq!(
+                serde_json::Value::deserialize(EventDeserializer::new(&mut cursor)).unwrap(),
+                expected
+            );
+            assert!(cursor.peek().is_none());
+        }
+        for (text, expected) in [("true", true), ("false", false)] {
+            let events = [Event::Str(text)];
+            let mut cursor = EventCursor::new(&events);
+            assert_eq!(
+                bool::deserialize(EventDeserializer::new(&mut cursor)).unwrap(),
+                expected
+            );
+        }
+    }
+}

@@ -956,3 +956,31 @@ fn rendered_data_does_not_change_multiline_mode() {
         }
     }
 }
+
+#[test]
+fn four_byte_paths_report_source_byte_offsets() {
+    let path = r"a\.😀.雪";
+    let src = "\"a.😀\".雪: 1";
+    let value = Value::Bool(true);
+    assert_eq!(edit_value(src, path, &value).unwrap(), "\"a.😀\".雪: true");
+    for bad in [format!("{path}."), format!("{path}.\\q")] {
+        assert!(
+            matches!(edit_value(src,&bad,&value), Err(EditError::InvalidPath {offset}) if offset == path.len()+1)
+        );
+    }
+}
+
+#[test]
+fn nested_cr_keeps_inline_insert_lossless() {
+    for input in [r"{a: [x\ry]}", r"[{a: x\n))\ny}]"] {
+        let value = parse(input).unwrap();
+        let out = insert_value("cfg: {}", "cfg.item", &value).unwrap();
+        assert!(!out.contains(['\r', '\n']));
+        let parsed = parse(&out).unwrap();
+        assert_eq!(
+            parsed.as_object().unwrap()["cfg"].as_object().unwrap()["item"],
+            value
+        );
+        assert_eq!(remove_value(&out, "cfg.item").unwrap(), "cfg: {}");
+    }
+}

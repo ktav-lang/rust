@@ -157,6 +157,41 @@ fn replace(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn permission_and_link_changes_abort_without_touching_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ktav-mode-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("input");
+        let alias = dir.join("other");
+        fs::write(&path, "original").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let before = fs::metadata(&path).unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        assert_eq!(
+            save(&path, &before, "original", "new").unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        fs::remove_file(alias).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(
+            save(&path, &before, "original", "new").unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let readonly = fs::metadata(&path).unwrap();
+        assert_eq!(
+            save(&path, &readonly, "original", "new")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
     #[test]
     fn concurrent_changes_abort_commit_and_clean_up() {
         let dir = std::env::temp_dir().join(format!("ktav-conflict-{}", std::process::id()));

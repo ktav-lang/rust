@@ -1057,3 +1057,48 @@ impl<'a> Builder<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod node_boundaries {
+    use super::*;
+
+    #[test]
+    fn address_only_children_of_the_correct_kind() {
+        let mut root = build("a: [{x: 1}, 2]").unwrap();
+        assert_eq!(root.kind_label(), "object");
+        assert!(root.item(0).is_none());
+        assert!(root.child_mut("absent").is_none());
+        let array = root.child_mut("a").unwrap();
+        assert_eq!(array.kind_label(), "array");
+        assert!(array.child_mut("0").is_none());
+        assert!(array.child("0").is_none());
+        assert!(array.item(2).is_none());
+        let leaf = array.item(0).unwrap().child("x").unwrap();
+        assert!(leaf.child("x").is_none());
+        assert!(leaf.item(0).is_none());
+        assert_eq!(leaf.kind_label(), "string");
+    }
+
+    #[test]
+    fn positioning_rejects_unusable_pairs_and_excess_depth() {
+        for src in ["{missing}", "{a: 1, broken}", "{a: 1, 'unterminated}"] {
+            let span = Span::new(0, u32::try_from(src.len()).unwrap());
+            assert!(
+                matches!(position_inline_top(src, 0, 2, span, true), Err(Error::Structured(ErrorKind::MalformedInlineCompound {line: 2, span: actual, ..})) if actual == span)
+            );
+        }
+        let src = "[]";
+        let scan = InlineScanCtx {
+            quotes: false,
+            bounds: InlineBounds::for_input(src),
+        };
+        assert!(position_inline(src, 0, 1, Span::EMPTY, false, MAX_INLINE_DEPTH, scan).is_ok());
+        assert!(
+            position_inline(src, 0, 1, Span::EMPTY, false, MAX_INLINE_DEPTH + 1, scan).is_err()
+        );
+        assert!(matches!(
+            build("]"),
+            Err(Error::Structured(ErrorKind::UnbalancedBracket { .. }))
+        ));
+    }
+}

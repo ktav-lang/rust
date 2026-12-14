@@ -124,6 +124,38 @@ fn comment_before_dotted_key_attaches_to_leaf_segment() {
 }
 
 #[test]
+fn empty_root_and_nested_array_items_retain_internal_comments() {
+    for expected in [
+        "[\n    ## empty\n]\n",
+        "[\n    [\n        ## empty\n    ]\n]\n",
+        "[\n    {\n        ## empty\n    }\n]\n",
+    ] {
+        for eol in ["\n", "\r", "\r\n"] {
+            let src = expected.replace('\n', eol);
+            assert_eq!(assert_comments_preserved(&src), expected);
+        }
+    }
+}
+
+#[test]
+fn crossed_nested_closers_are_not_formatted() {
+    for src in ["a: {\n]", "a: [\n}", "[\n{\n]", "{\na: [\n}"] {
+        for err in [
+            ktav::parse(src).unwrap_err(),
+            ktav::format_str(src).unwrap_err(),
+        ] {
+            assert!(
+                matches!(
+                    err,
+                    ktav::Error::Structured(ktav::ErrorKind::UnbalancedBracket { .. })
+                ),
+                "{src:?}: {err:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn comment_alone_inside_otherwise_empty_object() {
     let out = assert_comments_preserved("db: {\n    ## just a note\n}\n");
     assert_eq!(out, "db: {\n    ## just a note\n}\n");
