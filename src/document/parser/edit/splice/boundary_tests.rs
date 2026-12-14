@@ -146,6 +146,7 @@ fn layout_rejects_inconsistent_ranges_before_slicing() {
             &root,
             &["k"],
             &Value::Null,
+            false,
             splice,
         );
         assert!(

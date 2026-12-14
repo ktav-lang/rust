@@ -110,6 +110,7 @@ pub mod edit;
 pub mod error;
 
 mod document;
+mod file_save;
 pub use document::{parser, render, value};
 
 mod serde_bridge;
@@ -219,9 +220,43 @@ pub fn to_string<T: ?Sized + Serialize>(value: &T) -> Result<String> {
 }
 
 /// Serialize `value` as a Ktav document and write it to `path`.
+///
+/// Writes and syncs a temporary file in the same directory before publishing it.
+/// A new path requires hard-link support and starts with private permissions on
+/// Unix. Replacing an existing file requires read and write access and a writable
+/// directory. Symlinks and non-regular files are refused. On Unix, set-ID files,
+/// multiple hard links and changes of owner or group are refused. Other links on
+/// Windows retain the old data. ACLs, extended attributes and alternate streams
+/// are not preserved reliably. Avoid concurrent writers: the final check is not
+/// a lock. A cleanup error after creating a new file may leave it in place.
 pub fn to_file<T: ?Sized + Serialize, P: AsRef<Path>>(value: &T, path: P) -> Result<()> {
+    let path = path.as_ref();
+    let snapshot = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Some((meta, fs::read(path)?)),
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "expected a regular file",
+            )
+            .into())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
     let text = to_string(value)?;
-    fs::write(path, text)?;
+    if let Some((meta, original)) = snapshot {
+        file_save::save(path, &meta, &original, &text)?;
+    } else {
+        let tmp = file_save::with_temp(path, |mut file, tmp| {
+            use std::io::Write;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            // В отличие от rename, не затрёт файл, появившийся после проверки.
+            fs::hard_link(tmp, path)
+        })?;
+        fs::remove_file(tmp)?;
+    }
     Ok(())
 }
 

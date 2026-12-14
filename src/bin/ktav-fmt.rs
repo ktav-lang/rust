@@ -136,7 +136,8 @@ fn main() -> ExitCode {
             Mode::InPlace => {
                 if let Some(meta) = snapshot {
                     if formatted != original {
-                        if let Err(e) = replace::save(path, &meta, &original, &formatted) {
+                        if let Err(e) = replace::save(path, &meta, original.as_bytes(), &formatted)
+                        {
                             diagnostic!("ktav-fmt: {}: {e}", path.display());
                             had_error = true;
                         }

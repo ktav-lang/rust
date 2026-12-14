@@ -91,6 +91,7 @@ pub(super) fn apply<S: AsRef<str>>(
             &root,
             parent_segs,
             replacement,
+            false,
             (from, to, inserted_text.len()),
         )?
     } else {

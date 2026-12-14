@@ -348,6 +348,7 @@ pub(crate) fn apply<S: AsRef<str>>(
         &root,
         segments,
         replacement,
+        existing_raw,
         (from, b1, insertion_len),
     )?;
 

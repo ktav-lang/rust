@@ -984,3 +984,53 @@ fn nested_cr_keeps_inline_insert_lossless() {
         assert_eq!(remove_value(&out, "cfg.item").unwrap(), "cfg: {}");
     }
 }
+
+#[test]
+fn escape_overhead_uses_the_actual_first_character_encoding() {
+    let Some(cases) = crate::layout_wire() else {
+        return;
+    };
+    for [src, text, expected] in cases.layout {
+        let value = Value::String(text.as_str().into());
+        let wire = serde_json::to_string(&text).unwrap();
+        assert_eq!(
+            replacement(&src, "cfg.k", &value, &wire),
+            expected,
+            "{src}: {text}"
+        );
+        if src == "cfg: {k: old}" {
+            check_string_insert("cfg: {}", "cfg.k", &text, &expected);
+            let array = replacement("cfg: [old]", "cfg.0", &value, &wire);
+            assert_eq!(array.contains('\n'), expected.contains('\n'), "{array}");
+            assert_eq!(
+                parse(&array).unwrap().as_object().unwrap()["cfg"],
+                Value::Array(vec![value])
+            );
+        }
+    }
+}
+
+#[test]
+fn nested_escape_budget_is_per_string_and_keeps_fallback() {
+    for width in [31, 32, 33] {
+        let text = format!("[a,b,c]{}", "雪".repeat(width - 7));
+        let value = Value::Array(vec![Value::String(text.as_str().into())]);
+        let wire = serde_json::to_string(&[&text]).unwrap();
+        let out = replacement("cfg: {k:: old}", "cfg.k", &value, &wire);
+        assert_eq!(out.contains('\n'), width <= 32, "{out}");
+        let inserted = insert_value("cfg: {}", "cfg.k", &value).unwrap();
+        assert_eq!(inserted, out);
+    }
+    let text = format!("[a,b,c]{}\r", "界".repeat(101));
+    let out = replacement(
+        "cfg: [old]",
+        "cfg.0",
+        &Value::String(text.as_str().into()),
+        &serde_json::to_string(&text).unwrap(),
+    );
+    assert!(!out.contains(['\r', '\n']));
+    assert_eq!(
+        parse(&out).unwrap().as_object().unwrap()["cfg"],
+        Value::Array(vec![Value::String(text.as_str().into())])
+    );
+}

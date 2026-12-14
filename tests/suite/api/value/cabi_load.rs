@@ -863,6 +863,42 @@ fn loads_fixture_and_exercises_the_abi() {
         let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
         assert!(envelope["reason"].is_string());
     }
+    if let Some(cases) = crate::layout_wire() {
+        for (json, reason, path) in cases.writer_errors {
+            let input = json.as_bytes();
+            for (symbol, direct) in [
+                (b"ktav_dumps".as_slice(), ktav::cabi::dumps(input)),
+                (
+                    b"ktav_dumps_force_strings".as_slice(),
+                    ktav::cabi::dumps_force_strings(input),
+                ),
+                (
+                    b"ktav_emit_canonical".as_slice(),
+                    ktav::cabi::emit_canonical(input),
+                ),
+            ] {
+                let (rc, out, err) = call(&lib, symbol, input);
+                assert_eq!(rc, 1, "{json}");
+                assert!(out.is_empty());
+                assert_eq!(direct.unwrap_err(), err);
+                let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
+                assert_eq!(envelope["error"], "UnrepresentableAt", "{err}");
+                assert_eq!(envelope["reason"], reason, "{err}");
+                assert_eq!(envelope["path"], serde_json::json!(path), "{err}");
+                assert_eq!(
+                    envelope["spec_section"],
+                    if reason == "CRByte" {
+                        "§5.9.7"
+                    } else {
+                        "§5.9.0"
+                    }
+                );
+                for field in ["line", "span", "line_text"] {
+                    assert_eq!(envelope.get(field), Some(&serde_json::Value::Null));
+                }
+            }
+        }
+    }
     check_wire_depth(&lib);
 
     // ABI and crate version oracles.

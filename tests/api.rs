@@ -62,3 +62,15 @@ struct FormatEdit {
 fn format_edit() -> Option<FormatEdit> {
     regressions::load("format_edit")
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LayoutWire {
+    layout: [[String; 3]; 14],
+    #[cfg_attr(not(feature = "cabi"), allow(dead_code))]
+    writer_errors: [(String, String, Vec<String>); 4],
+}
+
+fn layout_wire() -> Option<LayoutWire> {
+    regressions::load("layout_wire")
+}

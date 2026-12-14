@@ -19,6 +19,7 @@ pub(super) fn adjust<S: AsRef<str>>(
     root: &Node,
     path: &[S],
     replacement: &Value,
+    raw_pair: bool,
     splice: (usize, usize, usize),
 ) -> Result<String, EditError> {
     let (from, to, inserted) = splice;
@@ -40,7 +41,7 @@ pub(super) fn adjust<S: AsRef<str>>(
     }
     let old_width = physical_line(source, from).chars().count();
     let limit = old_width.max(100);
-    let force = requires_block(replacement, 0)?;
+    let force = requires_block(replacement, 0, raw_pair)?;
     if !force && physical_line(&candidate, from).chars().count() <= limit {
         return Ok(candidate);
     }
@@ -149,7 +150,7 @@ fn inline_owner<S: AsRef<str>>(
     Ok(None)
 }
 
-fn requires_block(value: &Value, depth: usize) -> Result<bool, EditError> {
+fn requires_block(value: &Value, depth: usize, raw_pair: bool) -> Result<bool, EditError> {
     if depth > MAX_INLINE_DEPTH {
         return Err(unsupported(
             "replacement nesting exceeds inline depth limit (128)",
@@ -160,7 +161,8 @@ fn requires_block(value: &Value, depth: usize) -> Result<bool, EditError> {
             if s.contains(['\n', '\r']) {
                 return Ok(true);
             }
-            let encoded = encode_inline(s, false);
+            // У raw-пары тип уже задан маркером, у дочерних значений — нет.
+            let encoded = encode_inline(s, !raw_pair && super::needs_raw_marker(s));
             let mut escapes = 0usize;
             let mut bytes = encoded.bytes();
             while let Some(byte) = bytes.next() {
@@ -175,7 +177,7 @@ fn requires_block(value: &Value, depth: usize) -> Result<bool, EditError> {
         }
         Value::Object(object) => {
             for (_, child) in object.iter() {
-                if requires_block(child, depth + 1)? {
+                if requires_block(child, depth + 1, false)? {
                     return Ok(true);
                 }
             }
@@ -183,7 +185,7 @@ fn requires_block(value: &Value, depth: usize) -> Result<bool, EditError> {
         }
         Value::Array(array) => {
             for child in array {
-                if requires_block(child, depth + 1)? {
+                if requires_block(child, depth + 1, false)? {
                     return Ok(true);
                 }
             }
@@ -283,7 +285,7 @@ fn expand(
 
 /// Порог force-раскрытия для вставки (глубина > лимита — typed Err).
 pub(super) fn requires_block_for(value: &Value) -> Result<bool, EditError> {
-    requires_block(value, 0)
+    requires_block(value, 0, false)
 }
 fn standalone(
     part: &str,

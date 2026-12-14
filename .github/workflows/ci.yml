@@ -128,7 +128,7 @@ jobs:
         run: |
           cargo llvm-cov --all-features --no-report
           cargo llvm-cov report --summary-only --fail-under-lines 90 --fail-under-functions 89 --fail-under-regions 89
-          cargo llvm-cov --all-features --no-report --lib -- --ignored --test-threads=1 --exact arena_probe::arena_probe_reserved_vs_used_report
+          bash scripts/check-arena-probe.sh
       - name: Report uncovered lines and export coverage
         run: |
           mkdir -p coverage
@@ -166,7 +166,7 @@ jobs:
         run: |
           cargo llvm-cov --branch --all-features --no-report
           cargo llvm-cov report --summary-only
-          cargo llvm-cov --branch --all-features --no-report --lib -- --ignored --test-threads=1 --exact arena_probe::arena_probe_reserved_vs_used_report
+          bash scripts/check-arena-probe.sh --branch
           cargo llvm-cov report --lcov --output-path branches.info
           cargo llvm-cov report --summary-only | tee branches.txt
           grep -q '^BRDA:' branches.info
