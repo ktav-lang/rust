@@ -1034,3 +1034,15 @@ fn nested_escape_budget_is_per_string_and_keeps_fallback() {
         Value::Array(vec![Value::String(text.as_str().into())])
     );
 }
+
+#[test]
+fn combined_layout_preserves_siblings_and_line_endings() {
+    let Some(cases) = crate::combined() else {
+        return;
+    };
+    for [src, path, text, expected] in cases.edits {
+        let value = Value::String(text.as_str().into());
+        let wire = serde_json::to_string(&text).unwrap();
+        assert_eq!(replacement(&src, &path, &value, &wire), expected, "{src}");
+    }
+}

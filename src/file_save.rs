@@ -164,3 +164,6 @@ pub(super) fn with_temp(
         "cannot reserve a temporary file",
     ))
 }
+
+#[cfg(test)]
+include!("file_save_tests.rs");

@@ -146,6 +146,8 @@ impl serde::Serializer for ValueSerializer {
         Ok(Value::String(s))
     }
 
+    collect_display!();
+
     fn serialize_str(self, v: &str) -> Result<Value> {
         Ok(Value::String(v.into()))
     }

@@ -85,6 +85,8 @@ impl<'a> ser::Serializer for RootSer<'a> {
     fn serialize_char(self, _: char) -> Result<()> {
         Err(scalar_root_err())
     }
+    collect_display!();
+
     fn serialize_str(self, _: &str) -> Result<()> {
         Err(scalar_root_err())
     }

@@ -74,3 +74,18 @@ struct LayoutWire {
 fn layout_wire() -> Option<LayoutWire> {
     regressions::load("layout_wire")
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(feature = "cabi"), allow(dead_code))]
+struct Combined {
+    edits: [[String; 4]; 5],
+    reject_loads: [String; 3],
+    duplicates: [String; 2],
+    leaves: [[String; 2]; 2],
+    writer_errors: [(String, String, Vec<String>); 2],
+}
+
+fn combined() -> Option<Combined> {
+    regressions::load("combined")
+}
