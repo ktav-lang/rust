@@ -2,12 +2,13 @@ use std::path::{Path, PathBuf};
 
 pub fn load<T: ::serde::de::DeserializeOwned>(name: &str) -> Option<T> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = std::env::var_os("KTAV_SPEC_DIR")
-        .map(PathBuf::from)
-        .into_iter()
-        .chain([root.join("spec"), root.join("../spec")])
-        .map(|p| p.join("versions/0.9"))
-        .find(|p| p.is_dir());
+    let dir = match std::env::var_os("KTAV_SPEC_DIR") {
+        Some(path) => Some(PathBuf::from(path).join("versions/0.9")),
+        None => [root.join("spec"), root.join("../spec")]
+            .into_iter()
+            .map(|p| p.join("versions/0.9"))
+            .find(|p| p.is_dir()),
+    };
     let Some(dir) = dir else {
         assert!(
             std::env::var_os("KTAV_REQUIRE_SPEC").is_none(),

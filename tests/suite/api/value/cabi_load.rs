@@ -949,7 +949,8 @@ fn check_wire_depth(lib: &libloading::Library) {
                 assert!(err.contains("reserved numeric tag"));
             }
         }
-        for input in &cases.reject_dumps {
+        let edges = crate::edges().unwrap();
+        for input in cases.reject_dumps.iter().chain(&edges.wire_errors) {
             let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
             assert_eq!(rc, 1);
             assert!(out.is_empty());
@@ -974,9 +975,14 @@ fn check_wire_depth(lib: &libloading::Library) {
                         )
                     };
                     let canonical = wrap(tagged);
-                    for input in [wrap(leaf), canonical.clone()] {
+                    // Обычное число тоже резервирует уровень для тега обратного пути.
+                    let numeric = leaf != tagged;
+                    let original = wrap(leaf);
+                    for (input, accepted) in [
+                        (&original, plain_ok && (!numeric || tagged_ok)),
+                        (&canonical, if numeric { tagged_ok } else { plain_ok }),
+                    ] {
                         let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
-                        let accepted = if leaf == tagged { plain_ok } else { tagged_ok };
                         if !accepted {
                             assert_eq!(rc, 1, "{depth} {leaf}");
                             assert!(out.is_empty());

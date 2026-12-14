@@ -8,16 +8,16 @@ use ktav::{parse, Value};
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EditCases {
-    insert_true: Vec<[String; 3]>,
-    raw: Vec<String>,
-    colon: Vec<String>,
-    markers: Vec<String>,
-    promotion: Vec<[String; 2]>,
-    rename: Vec<String>,
-    order: Vec<[String; 3]>,
-    widths: Vec<(usize, bool)>,
-    compact: Vec<String>,
-    closers: Vec<char>,
+    insert_true: [[String; 3]; 3],
+    raw: [String; 6],
+    colon: [String; 5],
+    markers: [String; 5],
+    promotion: [[String; 2]; 4],
+    rename: [String; 3],
+    order: [[String; 3]; 2],
+    widths: [(usize, bool); 3],
+    compact: [String; 4],
+    closers: [char; 23],
     reopened: [String; 4],
     multiline: [String; 3],
 }
@@ -323,6 +323,16 @@ fn removing_first_item_rechecks_root_dispatch() {
                     let out = format!("{bom}## keep{eol}  {promoted}{tail}");
                     removal(&src, "00", &["0"], &out);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn removed_first_item_promotes_container() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for tail in ["", eol] {
                 for next in ["{}", "[]", "{a: 1}", "[1, 2]", "{\na: 1\n}", "[\n1\n]"] {
                     let next = next.replace('\n', eol);
                     let src =
@@ -536,6 +546,20 @@ fn empty_raw_pair_gains_a_separator_only_when_needed() {
                         let gap = if text.is_empty() { "" } else { " " };
                         assert_eq!(out, format!("{prefix}::{gap}{text}{ws}{tail}"));
                     }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_raw_pair_accepts_non_strings_and_blocks() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            for tail in ["", eol] {
+                for ws in ["", " ", "\t", "\u{3000}"] {
+                    let prefix = format!("{bom}## keep{eol}  k");
+                    let src = format!("{prefix}::{ws}{tail}");
                     for (value, body) in [
                         (Value::Bool(true), "true"),
                         (Value::Integer("42".into()), "42"),
@@ -570,6 +594,11 @@ fn reordering_is_not_a_no_op_even_in_arrays() {
         assert_eq!(&out, expected);
         assert_eq!(replacement(&out, path, &object, wire), out);
     }
+}
+
+#[test]
+fn reordering_requires_a_contiguous_comment_free_target() {
+    let object = parse("b: 2\na: 1").unwrap();
     let array = Value::Array(vec![object.clone()]);
     assert_eq!(
         replacement("cfg: [{a: 1, b: 2}]", "cfg", &array, r#"[{"b":2,"a":1}]"#),
@@ -709,6 +738,10 @@ fn promoted_compact_pairs_get_only_the_missing_separator_space() {
             }
         }
     }
+}
+
+#[test]
+fn promote_compact_on_width_or_escape_pressure() {
     for text in ["雪".repeat(101), "a,b,c,d,e".to_owned()] {
         let wire = serde_json::to_string(&text).unwrap();
         let out = replacement(
@@ -742,6 +775,10 @@ fn verbatim_closers_use_all_inline_whitespace() {
             );
         }
     }
+}
+
+#[test]
+fn zero_width_space_is_not_a_verbatim_closer() {
     let out = replacement(
         "a: [old]",
         "a.0",
@@ -749,6 +786,47 @@ fn verbatim_closers_use_all_inline_whitespace() {
         r#""x\n\u200b))\ny""#,
     );
     assert_eq!(out, "a: [\n    ((\nx\n\u{200b}))\ny\n    ))\n]");
+}
+
+#[test]
+fn hash_keys_never_become_comments() {
+    let Some(cases) = crate::edges() else { return };
+    let value = Value::String(cases.text.as_str().into());
+    let wire = serde_json::to_string(&cases.text).unwrap();
+    for [src, path, expected] in &cases.hash_keys {
+        assert_eq!(&replacement(src, path, &value, &wire), expected);
+    }
+    for [src, path, expected] in &cases.insert {
+        check_string_insert(src, path, &cases.text, expected);
+    }
+}
+
+#[test]
+fn hash_keys_keep_inline_width_and_quoted_keys_can_expand() {
+    for width in [99, 100, 101] {
+        let src = "cfg: {##meta: 1, k: old}";
+        let text = "界".repeat(width - src.len() + 3);
+        let value = Value::String(text.as_str().into());
+        let wire = serde_json::to_string(&text).unwrap();
+        assert_eq!(
+            replacement(src, "cfg.k", &value, &wire),
+            src.replace("old", &text)
+        );
+        check_string_insert(
+            "cfg: {##meta: 1}",
+            "cfg.k",
+            &text,
+            &src.replace("old", &text),
+        );
+    }
+    let src = "cfg: {\"##meta\": 1, k: old}";
+    let out = replacement(
+        src,
+        "cfg.k",
+        &Value::String("one\ntwo".into()),
+        r#""one\ntwo""#,
+    );
+    assert!(out.starts_with("cfg: {\n    \"##meta\": 1\n"));
 }
 
 #[test]

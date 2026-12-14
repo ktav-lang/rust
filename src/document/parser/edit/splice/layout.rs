@@ -228,6 +228,10 @@ fn expand(
         if part.is_empty() {
             continue;
         }
+        // В начале отдельной строки такой ключ стал бы комментарием.
+        if object && part.starts_with("##") {
+            return Ok(None);
+        }
         let offset = part.as_ptr() as usize - body.as_ptr() as usize;
         let touched = offset < changed.1 && offset + part.len() > changed.0;
         let (prefix, value, raw) = if object {
