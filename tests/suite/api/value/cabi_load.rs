@@ -56,8 +56,16 @@ fn build_fixture() -> PathBuf {
     let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join("cabi-fixture");
-    let output = Command::new(&cargo)
-        .args(["build", "--manifest-path"])
+    let mut command = Command::new(&cargo);
+    command.arg("build");
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        command.arg("--release");
+        "release"
+    };
+    let output = command
+        .arg("--manifest-path")
         .arg(&manifest)
         .arg("--target-dir")
         .arg(&target)
@@ -68,7 +76,7 @@ fn build_fixture() -> PathBuf {
         "cabi fixture build failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let path = target.join("debug").join(format!(
+    let path = target.join(profile).join(format!(
         "{}ktav_cabi_fixture{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
@@ -714,6 +722,14 @@ fn root_edit_context(lib: &libloading::Library) {
 
 #[test]
 fn loads_fixture_and_exercises_the_abi() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    if root.join("Cargo.toml.orig").is_file()
+        && !root.join("tests/cabi-fixture/Cargo.toml").exists()
+        && std::env::var_os("KTAV_REQUIRE_SPEC").is_none()
+    {
+        eprintln!("cdylib fixture requires a Git checkout");
+        return;
+    }
     let path = build_fixture();
     let lib = unsafe { libloading::Library::new(&path).expect("failed to dlopen the fixture") };
 

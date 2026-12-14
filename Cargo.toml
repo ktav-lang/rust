@@ -17,9 +17,8 @@ rust-version = "1.71"
 # ktav` should download the library, not the whole specification
 # repository. The integration tests stay in the package: they are small,
 # and dropping them makes Cargo warn once per auto-discovered test target
-# on every publish. `spec_conformance` is the only one that needs the
-# excluded corpus; run the suite from a git checkout, where nothing is
-# excluded.
+# on every publish. Run the full corpus, API regressions and cdylib
+# fixture from a Git checkout. CI also tests the unpacked crate.
 #
 # `/tests/cabi-fixture/` is a separate crate that path-depends on this
 # one, which `cargo package` cannot ship.

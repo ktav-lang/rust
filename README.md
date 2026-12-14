@@ -1137,6 +1137,8 @@ their parent module.
 The published dependency below is 0.8.1; it does not include the new path
 editing or 0.9 error model. Version 0.9.0 currently requires this source checkout.
 
+After 0.9.0 is published, use `ktav = "0.9.0"`. For `to_file` migration requirements see the [changelog](CHANGELOG.md#090).
+
 ```toml
 [dependencies]
 ktav = "0.8.1"

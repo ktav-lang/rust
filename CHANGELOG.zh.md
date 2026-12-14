@@ -12,7 +12,11 @@
 
 ## [尚未发布]
 
+## [0.9.0]
+
 ### 变更
+
+- `to_file` 在序列化前确定相对路径，通过已同步的临时文件写入。新建文件需要硬链接，替换需要文件读写权限和可写目录。拒绝符号链接，不保证并发写入保护或扩展元数据保留。Serde 返回 `collect_str` 格式化错误；ABI 2 拒绝重复 JSON 键和有歧义的数字对象。
 
 - **C ABI 2（0.9 准备版本）：** 新增 `ktav_edit_value` 和 `ktav_edit_value_segments`，接受源文档、路径及替换 wire 值的字节输入，沿用原有输出缓冲区所有权。替换值可以是标量；编辑错误使用 `EditInvalidPath`、`EditNotFound` 和 `EditUnsupported`，仍为十字段 envelope。源解析及 UTF-8 诊断保留 0.9 坐标，两个新操作也执行版本化诊断 fixtures。原生加载器必须拒绝 ABI 1。这不发布包，也不提高绑定包版本。
 

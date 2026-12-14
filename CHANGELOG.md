@@ -12,7 +12,11 @@ For the format specification's own history, see the
 
 ## [Unreleased]
 
+## [0.9.0]
+
 ### Changed
+
+- `to_file` resolves relative paths before serialization and writes via a synced temporary file. New files require hard links. Replacement requires read/write access and a writable directory. Symlinks are refused; concurrent writers and extended metadata are not supported reliably. Serde reports `collect_str` formatting errors; ABI 2 rejects duplicate JSON keys and ambiguous numeric objects.
 
 - **C ABI 2 (0.9 preparation):** add `ktav_edit_value` and `ktav_edit_value_segments` with source/path/replacement-wire byte inputs and the existing output ownership contract. Replacement wire values may be scalars; edit failures use `EditInvalidPath`, `EditNotFound` and `EditUnsupported` in the unchanged ten-field envelope. Source parse/UTF-8 diagnostics retain their 0.9 locations and execute the versioned diagnostic fixtures through both new operations. Native loaders must reject ABI 1. This is not a package release or a binding package-version bump.
 

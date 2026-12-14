@@ -50,6 +50,11 @@ jobs:
           submodules: recursive
           ref: ${{ inputs.tag || github.ref }}
 
+      - name: Check tag and release notes
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 scripts/release-notes.py "$RELEASE_TAG" > /dev/null
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -63,7 +68,12 @@ jobs:
         run: cargo clippy --release --all-features --all-targets -- -D warnings
 
       - name: cargo test (release)
+        env:
+          KTAV_REQUIRE_SPEC: '1'
         run: cargo test --release --all-features
+
+      - name: Test unpacked crate
+        run: bash scripts/check-package.sh
 
       - name: cargo build (release)
         run: cargo build --release --all-features
@@ -100,22 +110,14 @@ jobs:
           submodules: recursive
           ref: ${{ inputs.tag || github.ref }}
 
+      - name: Check tag and release notes
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 scripts/release-notes.py "$RELEASE_TAG" > /dev/null
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Confirm tag matches Cargo.toml version
-        shell: bash
-        run: |
-          # Drop the leading `v` from the tag (refs/tags/v0.1.2 → 0.1.2).
-          ref="${{ inputs.tag || github.ref_name }}"
-          tag="${ref#v}"
-          ver=$(awk -F'"' '/^version *= *"/ { print $2; exit }' Cargo.toml)
-          if [ "$tag" != "$ver" ]; then
-            echo "::error::tag '$tag' does not match Cargo.toml version '$ver'"
-            exit 1
-          fi
-          echo "Publishing ktav $ver"
 
       - name: Exchange the OIDC identity for a crates.io token
         uses: rust-lang/crates-io-auth-action@v1
@@ -137,32 +139,17 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Extract release notes from CHANGELOG.md
-        id: notes
-        shell: bash
-        run: |
-          ref="${{ inputs.tag || github.ref_name }}"
-          ver="${ref#v}"
-          # Pull the section between `## [<ver>]` and the next `## [`,
-          # stripping the leading marker and the trailing blank line.
-          notes=$(awk -v v="$ver" '
-            $0 ~ "^## \\[" v "\\]" { in_section = 1; next }
-            in_section && /^## \[/ { exit }
-            in_section { print }
-          ' CHANGELOG.md)
-          # GitHub Actions multiline output via heredoc.
-          {
-            echo "body<<__END_NOTES__"
-            echo "$notes"
-            echo "__END_NOTES__"
-          } >> "$GITHUB_OUTPUT"
+      - name: Extract verified release notes
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 scripts/release-notes.py "$RELEASE_TAG" > "$RUNNER_TEMP/notes.md"
 
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           name: ${{ inputs.tag || github.ref_name }}
-          body: ${{ steps.notes.outputs.body }}
+          body_path: ${{ runner.temp }}/notes.md
           # Don't fail the release just because there's no asset to
           # attach — the rust crate doesn't ship binaries from this
           # repo (those live in each binding's release flow).
