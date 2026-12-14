@@ -165,6 +165,28 @@ fn check_exits_nonzero_on_unformatted_input_and_writes_nothing() {
 }
 
 #[test]
+fn invalid_utf8_stdin_is_not_formatted_and_batch_continues() {
+    let path = write_temp("after-stdin", "a: {b: 1}\n");
+    let mut child = Command::new(bin())
+        .arg("-")
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"a: \xff\n").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8(result.stderr)
+        .unwrap()
+        .contains("reading stdin"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a: {\n    b: 1\n}\n");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn reads_stdin_and_writes_stdout() {
     let mut child = Command::new(bin())
         .arg("-")

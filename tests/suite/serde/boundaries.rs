@@ -852,3 +852,37 @@ fn nested_order_and_marker_strings_round_trip() {
     reject::<Vec<(String, bool)>>(&cases.bad_tuple);
     reject::<Vec<Ordered>>(&cases.missing_field);
 }
+
+#[test]
+fn owned_any_and_numeric_strings_use_lossless_fallbacks() {
+    let values = Value::Array(vec![
+        Value::Integer(u64::MAX.to_string().into()),
+        Value::Integer("18446744073709551616".into()),
+        Value::Float("1.25".into()),
+        Value::Float("bad".into()),
+        Value::String("雪".into()),
+    ]);
+    let actual = from_value::<serde_json::Value>(values).unwrap();
+    assert_eq!(
+        actual,
+        serde_json::json!([u64::MAX, "18446744073709551616", 1.25, "bad", "雪"])
+    );
+    assert_eq!(
+        from_value::<String>(Value::Float("1.25".into())).unwrap(),
+        "1.25"
+    );
+    for v in [Value::Null, Value::Bool(true), Value::Array(vec![])] {
+        assert!(from_value::<String>(v).is_err());
+    }
+}
+
+#[test]
+fn empty_map_and_struct_positions_round_trip() {
+    #[derive(Debug, Serialize, Deserialize, PartialEq)]
+    struct Empty {}
+    in_contexts(BTreeMap::<String, bool>::new());
+    document(&vec![Empty {}]);
+    document(&Field { value: Empty {} });
+    assert!(to_string(&vec!["x\ry"]).is_err());
+    assert!(to_string(&vec![f32::INFINITY]).is_err());
+}

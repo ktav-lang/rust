@@ -851,6 +851,18 @@ fn loads_fixture_and_exercises_the_abi() {
     assert_eq!(rc, 0, "canonical_from_source failed: {err}");
     assert_eq!(String::from_utf8(out).unwrap(), "ratio: 1.0\nbig: 1e9\n");
 
+    if let Some(root) = crate::regressions::version_dir() {
+        let path = root.join("tests/parseable-unrepresentable/cr_byte.ktav");
+        let source = std::fs::read(path).unwrap();
+        assert!(ktav::parse(std::str::from_utf8(&source).unwrap()).is_ok());
+        let direct = ktav::cabi::canonical_from_source(&source).unwrap_err();
+        let (rc, out, err) = call(&lib, b"ktav_canonical_from_source", &source);
+        assert_eq!(rc, 1);
+        assert!(out.is_empty());
+        assert_eq!(direct, err);
+        let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert!(envelope["reason"].is_string());
+    }
     check_wire_depth(&lib);
 
     // ABI and crate version oracles.

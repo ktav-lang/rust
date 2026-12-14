@@ -1011,3 +1011,6 @@ pub(crate) fn rename_apply<S: AsRef<str>>(
 ) -> Result<String, EditError> {
     rename::apply(text, segments, new_key)
 }
+
+#[cfg(test)]
+mod boundary_tests;

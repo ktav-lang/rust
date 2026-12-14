@@ -744,3 +744,50 @@ pub(crate) fn is_pair_shape(trimmed: &str) -> bool {
     // of a value and there's no real pair.
     after.is_empty() || after.starts_with(is_ktav_whitespace)
 }
+
+#[cfg(test)]
+mod numeric_boundaries {
+    use super::*;
+
+    #[test]
+    fn integer_grammar_is_distinct_from_range() {
+        for token in [
+            "", "+", "-", "_0", "0x", "0b2", "0x0g", "0o78", "0x1__2", "1__2", "9_", "0b1_", "1雪",
+        ] {
+            assert!(!matches_integer_grammar(token), "{token}");
+            assert_eq!(try_parse_integer(token), None, "{token}");
+        }
+        for (token, expected) in [
+            ("-0x0", Some(0)),
+            ("-0b0_0", Some(0)),
+            ("-0o0", Some(0)),
+            ("0x7fff_ffff_ffff_ffff", Some(i64::MAX)),
+            ("-0x8000_0000_0000_0000", Some(i64::MIN)),
+            ("-0x8000_0000_0000_0001", None),
+            ("9223372036854775808", None),
+        ] {
+            assert!(matches_integer_grammar(token), "{token}");
+            assert_eq!(try_parse_integer(token), expected, "{token}");
+        }
+        assert_eq!(parse_decimal_int(b"", false), None);
+        assert!(!check_decimal_digits(b""));
+    }
+
+    #[test]
+    fn fraction_and_exponent_require_complete_digit_runs() {
+        for token in [
+            "+.5", "-e2", "1__2.0", "1_.0", "1.0_", "1.0__1", "1.0e", "1.0e-", "1E_3", "2e1_",
+            "2e1__0", "2xE3", "1.0x", "1e3.0",
+        ] {
+            assert!(!is_float_literal(token), "{token}");
+        }
+        assert_eq!(scan_exponent(b"", 0), (0, false));
+        assert_eq!(scan_exponent(b"1x", 1), (1, false));
+        for token in ["1E+3", "-1_0.0_1e-0_2", "+1.0E0", "1e400", "1_0e4_00"] {
+            assert!(is_float_literal(token), "{token}");
+        }
+        for token in ["NaN", "1e400", "1_0e4_00", "N_aN", "x.y"] {
+            assert!(parse_float_value(token).is_none(), "{token}");
+        }
+    }
+}

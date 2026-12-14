@@ -152,7 +152,7 @@ struct Row {
     reserved_init: usize,
     used: usize,
     events: Option<usize>,
-    /// Events-vec claim: len*24 / cap*24, captured from the stream before
+    /// Events-vec claim: len / capacity in bytes, captured from the stream before
     /// it drops. None on parse error (stream is gone).
     events_len_b: Option<usize>,
     events_cap_b: Option<usize>,
@@ -208,8 +208,8 @@ fn measure_arena(name: &'static str, doc: &str, raw: bool) -> Row {
         match crate::thin::parse_events_raw(doc, &bump) {
             Ok((stream, reopens)) => (
                 Some(stream.len()),
-                Some(stream.len() * 24),
-                Some(stream.capacity() * 24),
+                Some(std::mem::size_of_val(stream.as_slice())),
+                Some(stream.capacity() * std::mem::size_of::<crate::thin::Event<'_>>()),
                 Some(reopens),
             ),
             Err(_) => (None, None, None, None),
@@ -218,8 +218,8 @@ fn measure_arena(name: &'static str, doc: &str, raw: bool) -> Row {
         match crate::thin::parse_events_merged(doc, &bump) {
             Ok(stream) => (
                 Some(stream.len()),
-                Some(stream.len() * 24),
-                Some(stream.capacity() * 24),
+                Some(std::mem::size_of_val(stream.as_slice())),
+                Some(stream.capacity() * std::mem::size_of::<crate::thin::Event<'_>>()),
                 None,
             ),
             Err(_) => (None, None, None, None),
@@ -299,7 +299,7 @@ fn documents() -> Vec<(&'static str, String)> {
         ("empty", String::new()),
         (
             "err_early_50k",
-            format!("key:value\n{}", fixtures::medium_50k()),
+            format!("anchor: ok\nkey:value\n{}", fixtures::medium_50k()),
         ),
         (
             "err_mid_50k",
@@ -434,6 +434,22 @@ fn arena_probe_reserved_vs_used_report() {
     assert_eq!(m1, m2, "merged-path rows differ between runs");
     assert_eq!(r1, r2, "raw-path rows differ between runs");
     assert_eq!(a1, a2, "from_str alloc rows differ between runs");
+    for rows in [m1, r1] {
+        assert_eq!(rows.len(), a1.len());
+        for (row, alloc) in rows.iter().zip(a1) {
+            assert_eq!(row.name, alloc.name);
+            assert_eq!(row.events.is_some(), alloc.ok, "{}", row.name);
+            assert_eq!(
+                row.events_len_b,
+                row.events
+                    .map(|n| n * std::mem::size_of::<crate::thin::Event<'_>>())
+            );
+            if let Some(cap) = row.events_cap_b {
+                assert!(row.events_len_b.unwrap() <= cap, "{}", row.name);
+                assert!(cap <= row.used, "{}", row.name);
+            }
+        }
+    }
     // Error docs must actually error; valid docs must actually parse.
     for row in a1 {
         let expect_ok = !row.name.starts_with("err_");

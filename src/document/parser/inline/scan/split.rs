@@ -668,6 +668,44 @@ mod boundary_tests {
     }
 
     #[test]
+    fn truncated_slice_cannot_use_a_closer_outside_it() {
+        for input in ["", "x", "[1]"] {
+            assert_eq!(find_matching_close(input, b'{', b'}'), None);
+            assert!(matches!(
+                scan_inline_closer(input, b'{', b'}', 1, Span::EMPTY),
+                InlineCloserScan::NotFound
+            ));
+        }
+        for prefix in ["k: ", "\"a,b\": "] {
+            let input = format!("{prefix}[a,b],tail: 2");
+            let open = prefix.len();
+            let pairs = [(open, open + 4)];
+            let bounds = InlineBounds::over(&input, &pairs);
+            let short = &input[..open + 4];
+            assert_eq!(bounds.known_closer(&short[open..]), None);
+            let split = |text| {
+                split_top_level(
+                    text,
+                    1,
+                    Span::EMPTY,
+                    InlineBody::Object,
+                    bounds,
+                    has_quote_bytes(input.as_bytes()),
+                )
+                .unwrap()
+            };
+            assert_eq!(split(short), [&short[..open + 2], "b"]);
+            assert_eq!(split(&input), [&input[..open + 5], "tail: 2"]);
+            {
+                let _guard = ix_probe::set_bypass(true);
+                assert_eq!(bounds.known_closer(&input[open..]), None);
+                assert_eq!(split(&input), [&input[..open + 5], "tail: 2"]);
+            }
+            assert_eq!(bounds.known_closer(&input[open..]), Some(4));
+        }
+    }
+
+    #[test]
     fn reused_bounds_belong_only_to_the_current_body() {
         let mut pairs = Vec::new();
         for invalid in ["", "{}", "[[1]", "[[1]}", r#"[[1], {"a": 2]"#] {
