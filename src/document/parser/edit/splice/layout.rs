@@ -247,6 +247,10 @@ fn expand(
                 changed.1.saturating_sub(value_offset),
             );
             out.push_str(prefix);
+            // В блочной паре после разделителя нужен пробел.
+            if object && prefix.ends_with(':') {
+                out.push(' ');
+            }
             let Some(child) = expand(value, &child_indent, eol, limit, local, force, depth + 1)?
             else {
                 return Ok(None);
@@ -317,10 +321,7 @@ fn standalone(
         }
     };
     if let Value::String(s) = &value {
-        if s.contains('\r')
-            || s.lines()
-                .any(|line| line.trim_matches(|c: char| c == ' ' || c == '\t') == "))")
-        {
+        if s.contains('\r') || s.lines().any(super::is_verbatim_closer) {
             return Ok(None);
         }
     }

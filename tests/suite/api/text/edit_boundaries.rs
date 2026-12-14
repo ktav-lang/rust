@@ -686,3 +686,105 @@ fn rename_uses_the_physical_pair_not_quotes_in_previous_values() {
         }
     }
 }
+
+fn check_string_insert(src: &str, path: &str, text: &str, expected: &str) {
+    let value = Value::String(text.into());
+    let segments: Vec<_> = path.split('.').collect();
+    assert_eq!(insert_value(src, path, &value).unwrap(), expected);
+    assert_eq!(
+        insert_value_segments(src, &segments, &value).unwrap(),
+        expected
+    );
+    #[cfg(feature = "cabi")]
+    {
+        let json = serde_json::to_vec(text).unwrap();
+        let encoded = serde_json::to_vec(&segments).unwrap();
+        assert_eq!(
+            ktav::cabi::insert_value(src.as_bytes(), path.as_bytes(), &json).unwrap(),
+            expected.as_bytes()
+        );
+        assert_eq!(
+            ktav::cabi::insert_value_segments(src.as_bytes(), &encoded, &json).unwrap(),
+            expected.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn promoted_compact_pairs_get_only_the_missing_separator_space() {
+    for eol in ["\n", "\r", "\r\n"] {
+        for gap in ["", " ", "\t", "\u{3000}"] {
+            let ws = if gap.is_empty() { " " } else { gap };
+            for end in ["", eol] {
+                let prefix = format!("\u{feff}## до{eol}cfg: ");
+                let suffix = format!("{eol}    keep: 1{eol}}}{end}");
+                let block = format!("(({eol}one{eol}two{eol}        ))");
+                for (child, path, expanded) in [
+                    (
+                        "{k: old}",
+                        "cfg.a.k",
+                        format!("{{{eol}        k: {block}{eol}    }}"),
+                    ),
+                    (
+                        "[old]",
+                        "cfg.a.0",
+                        format!("[{eol}        {block}{eol}    ]"),
+                    ),
+                ] {
+                    let src = format!("{prefix}{{a:{gap}{child}, keep: 1}}{end}");
+                    let expected = format!("{prefix}{{{eol}    a:{ws}{expanded}{suffix}");
+                    let out = replacement(
+                        &src,
+                        path,
+                        &Value::String("one\ntwo".into()),
+                        r#""one\ntwo""#,
+                    );
+                    assert_eq!(out, expected);
+                }
+                let src = format!("{prefix}{{a:{gap}{{x: 0}}, keep: 1}}{end}");
+                let expected = format!("{prefix}{{{eol}    a:{ws}{{{eol}        x: 0{eol}        k: {block}{eol}    }}{suffix}");
+                check_string_insert(&src, "cfg.a.k", "one\ntwo", &expected);
+            }
+        }
+    }
+    for text in ["雪".repeat(101), "a,b,c,d,e".to_owned()] {
+        let wire = serde_json::to_string(&text).unwrap();
+        let out = replacement(
+            "cfg: {a:{k: old}}",
+            "cfg.a.k",
+            &Value::String(text.as_str().into()),
+            &wire,
+        );
+        assert_eq!(
+            out,
+            format!("cfg: {{\n    a: {{\n        k: {text}\n    }}\n}}")
+        );
+    }
+}
+
+#[test]
+fn verbatim_closers_use_all_inline_whitespace() {
+    let spaces = "\t\u{b}\u{c} \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
+    for c in spaces.chars() {
+        for marker in [format!("{c}))"), format!(")){c}"), format!("{c})){c}")] {
+            let text = format!("first\n{marker}\nlast");
+            let encoded = text.replace('\n', r"\n");
+            let wire = serde_json::to_string(&text).unwrap();
+            let value = Value::String(text.as_str().into());
+            let expected = format!("cfg: {{k: {encoded}}}");
+            let out = replacement("cfg: {k: old}", "cfg.k", &value, &wire);
+            assert_eq!(out, expected);
+            check_string_insert("cfg: {}", "cfg.k", &text, &expected);
+            assert!(
+                matches!(edit_value("k: old", "k", &value), Err(EditError::Unsupported { reason }) if reason.contains("verbatim"))
+            );
+        }
+    }
+    let out = replacement(
+        "a: [old]",
+        "a.0",
+        &Value::String("x\n\u{200b}))\ny".into()),
+        r#""x\n\u200b))\ny""#,
+    );
+    assert_eq!(out, "a: [\n    ((\nx\n\u{200b}))\ny\n    ))\n]");
+}

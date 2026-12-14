@@ -308,3 +308,36 @@ fn reopen_sibling_intact() {
     assert!(root.child("a").unwrap().slot().is_none());
     assert_eq!(pair_body(&root, t, &["a", "y"]), "2");
 }
+
+#[test]
+fn physical_keys_after_multiline_and_reopen_keep_byte_offsets() {
+    for eol in ["\n", "\r\n", "\r"] {
+        for quote in ['"', '\'', '`'] {
+            let key = format!("{quote}雪,😀{quote}. {quote}b.c{quote}");
+            let text = format!(
+                "\u{feff}note: (({eol}雪{eol})){eol}cfg: {{x: 1, {key}  ::}}{eol}cfg.more: [2, 3]"
+            );
+            crate::parse(&text).unwrap();
+            let root = build(&text).unwrap();
+            let leaf = descend(&root, &["cfg", "雪,😀", "b.c"]);
+            let Some(Slot::Pair {
+                key_start,
+                colon,
+                body,
+            }) = leaf.slot()
+            else {
+                panic!("нет пары")
+            };
+            assert_eq!(
+                &text[key_start as usize..colon as usize],
+                format!("{key}  ")
+            );
+            assert_eq!(body, (colon + 2, colon + 2));
+            assert_eq!(pair_body(&root, &text, &["cfg", "more"]), "[2, 3]");
+            assert_eq!(
+                body_of(descend(&root, &["cfg", "more"]).item(1).unwrap(), &text),
+                "3"
+            );
+        }
+    }
+}

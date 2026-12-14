@@ -752,12 +752,16 @@ fn plan_string<'r>(s: &'r str, pc: &PlanCtx) -> Result<(Body<'r>, bool), EditErr
     Ok((Body::Borrowed(s), desired_raw))
 }
 
+fn is_verbatim_closer(line: &str) -> bool {
+    line.trim_matches(is_ktav_whitespace) == "))"
+}
+
 /// Verbatim-блок `(( ... ))`: контент дословно, '\n' → EOL документа,
 /// финальный LF — пустая строка перед `))`. Один буфер, checked
 /// capacity; для LF-документов контент копируется одним push_str.
 fn verbatim_block_body(s: &str, indent: &str, eol: &str) -> Result<String, EditError> {
     for line in s.lines() {
-        if line.trim_matches(|c: char| c == ' ' || c == '\t') == "))" {
+        if is_verbatim_closer(line) {
             return Err(EditError::Unsupported {
                 reason: "multiline string contains a line equal to '))'; \
                          no lossless verbatim form exists"
@@ -907,7 +911,7 @@ fn reindent(doc: &str, indent: &str, eol: &str) -> String {
     let mut in_verbatim = false;
     for (i, line) in doc.lines().enumerate() {
         let verbatim_open = line.ends_with("((");
-        let verbatim_close = line.trim_matches(|c: char| c == ' ' || c == '\t') == "))";
+        let verbatim_close = is_verbatim_closer(line);
         if i > 0 {
             out.push_str(eol);
             let skip_prefix = (in_verbatim && !verbatim_close) || line.is_empty();

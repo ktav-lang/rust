@@ -108,6 +108,11 @@ fn enum_payloads_and_nested_structures() {
         "{Count: 1, Point: 2}",
         "{Count: -1}",
         "{Point: [1]}",
+        "{Point: [1, 2, 3]}",
+        "{Point: [1, 2], extra: 0}",
+        "{Named: {name: ok, enabled: true}, extra: 0}",
+        "{Point: {x: 1, y: 2}}",
+        "{Named: [ok, true]}",
         "{Named: {enabled: true}}",
     ] {
         reject::<Choice>(bad);
@@ -742,4 +747,33 @@ fn finite_float_edges_preserve_bits_on_both_paths() {
     }
     edges!(f32);
     edges!(f64);
+}
+
+impl<const OWNED: bool> Serialize for Utf8Bytes<OWNED> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(&self.0)
+    }
+}
+
+#[test]
+fn specialized_bytes_write_arrays_but_read_utf8_strings() {
+    fn check<const OWNED: bool>() {
+        for bytes in [vec![], vec![0, 128, 255], "雪😀".as_bytes().to_vec()] {
+            let src = Field {
+                value: Utf8Bytes::<OWNED>(bytes.clone()),
+            };
+            let text = to_string(&src).unwrap();
+            let tree = to_value(&src).unwrap();
+            assert_eq!(parse(&text).unwrap(), tree);
+            assert_eq!(from_str::<Field<Vec<u8>>>(&text).unwrap().value, bytes);
+            assert_eq!(
+                from_value::<Field<Vec<u8>>>(tree.clone()).unwrap().value,
+                bytes
+            );
+            assert!(from_str::<Field<Utf8Bytes<OWNED>>>(&text).is_err());
+            assert!(from_value::<Field<Utf8Bytes<OWNED>>>(tree).is_err());
+        }
+    }
+    check::<true>();
+    check::<false>();
 }

@@ -492,13 +492,13 @@ example with depth tracking
 and a pretty-printer:
 [`examples/events.rs`](examples/events.rs) — `cargo run --example events`.
 
+### Bytes in Serde
+
+`serialize_bytes` writes a field or array item as an array of integers. Read it as `Vec<u8>` for a round trip. The specialized `deserialize_bytes` and `deserialize_byte_buf` methods read the UTF-8 bytes of a Ktav string, not an integer array.
+
 ### Numbers
 
-Rust numeric types (`u8`..`u128`, `i8`..`i128`, `usize`, `isize`, `f32`,
-`f64`) serialize to Ktav as bare numbers: `port: 8080`, `ratio: 0.5`.
-Coming back, a bare integer/decimal body deserializes straight into
-the target numeric type; a value that arrived as a string (e.g. forced
-with `::`) is still accepted via `FromStr`. `NaN` / `±Infinity` are
+Rust numeric types (`u8`..`u128`, `i8`..`i128`, `usize`, `isize`, `f32`, `f64`) serialize to Ktav as bare numbers: `port: 8080`, `ratio: 0.5`. Coming back, a bare integer/decimal body deserializes straight into the target numeric type; a value that arrived as a string (e.g. forced with `::`) is still accepted via `FromStr`. `NaN` / `±Infinity` are
 rejected by the serializer (Ktav does not represent them).
 
 ## Error model migration (0.9)
@@ -1059,7 +1059,7 @@ Expansion is deterministic: a multiline replacement, growth beyond `max(100, ori
 
 #### 8. Exact Integer replacement
 
-The source Integer domain is signed 64-bit. This value exceeds JavaScript's safe-Number range but fits i64; use an exact host representation, not a rounded floating-point value. A typed Integer outside i64 cannot be preserved as an Integer in source and is refused instead of truncated. Use a String when a large identifier is text. Float identity distinguishes negative and positive zero; Object no-op equality ignores key order, while Array order remains significant.
+The source Integer domain is signed 64-bit. This value exceeds JavaScript's safe-Number range but fits i64; use an exact host representation, not a rounded floating-point value. A typed Integer outside i64 cannot be preserved as an Integer in source and is refused instead of truncated. Use a String when a large identifier is text. Float identity distinguishes negative and positive zero. A replacement is a no-op only if Object key order and Array element order also match at every level.
 
 ```rust
 let updated = edit_value("n: 1\n", "n", &Value::Integer("9007199254740993".into()))?;
@@ -1079,9 +1079,9 @@ A malformed textual path, including an empty textual path or empty textual segme
 
 Whole dotted/reopened intermediate objects may occupy several physical ranges and are `EditUnsupported`; their existing leaves can still be edited. Replacing a container must not discard interior comments. No failed call returns a partial patch or changes the supplied source. The returned text is re-parsed and semantically checked: the target must equal the replacement and the rest of the value tree must remain equal.
 
-For bindings, invalid source is reported with the ordinary parser envelope before path validation. Malformed wire payloads are `Message` errors without invented source coordinates. The wire envelope has `error`, `reason`, `line`, `line_text`, `span`, `path`, `body`, `canonical`, `spec_section` and `message`; host accessor names are documented in the errors section. `body` carries the decimal path-byte offset for `EditInvalidPath`, null for `EditNotFound`, and the refusal reason for `EditUnsupported`.
+For bindings, invalid source is reported with the ordinary parser envelope before path validation. Malformed wire payloads are `Message` errors without invented source coordinates. The wire envelope has `error`, `reason`, `line`, `line_text`, `span`, `path`, `body`, `canonical`, `spec_section` and `message`; host accessor names are documented in the errors section. `body` carries the decimal path-byte offset for `EditInvalidPath`, null for `EditNotFound` and `EditAlreadyExists` (inserting or renaming to an occupied key), and the refusal reason for `EditUnsupported`.
 
-The coordinate examples describe ordinary parse errors (`Error` / `ErrorEnvelope`). Rust source editing itself returns `EditError::{InvalidPath, NotFound, Unsupported}`: `InvalidPath { offset }` refers to the path bytes, and an invalid source is wrapped as `Unsupported`. The C ABI validates the source first and exposes the ordinary source envelope to bindings. These Rust variants are not the wire envelope field layout.
+The coordinate examples describe ordinary parse errors (`Error` / `ErrorEnvelope`). Rust source editing itself returns `EditError::{InvalidPath, NotFound, AlreadyExists, Unsupported}`: `InvalidPath { offset }` refers to the path bytes, and an invalid source is wrapped as `Unsupported`. The C ABI validates the source first and exposes the ordinary source envelope to bindings. These Rust variants are not the wire envelope field layout.
 
 ## The C ABI for other languages
 

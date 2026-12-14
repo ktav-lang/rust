@@ -457,13 +457,13 @@ Object);嵌套复合值以同样方式括起自身内容。`ParseEvent` 标注
 和漂亮打印的可运行示例:
 [`examples/events.rs`](examples/events.rs) —— `cargo run --example events`。
 
+### Serde 中的字节
+
+`serialize_bytes` 将字段或数组元素写为整数数组。请使用 `Vec<u8>` 读回原始字节。专用方法 `deserialize_bytes` 和 `deserialize_byte_buf` 读取的是 Ktav 字符串的 UTF-8 字节，而不是整数数组。
+
 ### 数字
 
-Rust 数值类型(`u8`..`u128`、`i8`..`i128`、`usize`、`isize`、`f32`、
-`f64`)会以裸数字序列化到 Ktav:`port: 8080`、`ratio: 0.5`。回程时,
-裸整数/小数 body 直接反序列化为目标数值类型;以字符串形式到达的值
-(例如用 `::` 强制的)仍通过 `FromStr` 接受。`NaN` / `±Infinity` 会被
-序列化器拒绝(Ktav 不表示这些值)。
+Rust 数值类型(`u8`..`u128`、`i8`..`i128`、`usize`、`isize`、`f32`、`f64`)会以裸数字序列化到 Ktav:`port: 8080`、`ratio: 0.5`。回程时,裸整数/小数 body 直接反序列化为目标数值类型;以字符串形式到达的值(例如用 `::` 强制的)仍通过 `FromStr` 接受。`NaN` / `±Infinity` 会被序列化器拒绝(Ktav 不表示这些值)。
 
 ## 错误模型迁移（0.9）
 
@@ -1002,7 +1002,7 @@ let updated = edit_value(source, "port", &Value::Integer("9090".into()))?;
 
 #### 8. 精确替换 Integer
 
-源文本的 Integer 域是有符号 64 位。此值超过 JavaScript Number 的安全整数范围，但仍在 i64 内；应使用精确的宿主表示，而非已舍入的浮点值。超出 i64 的类型化 Integer 无法在源码中保持 Integer 身份，因此会被拒绝而不是截断。大型文本标识符应使用 String。Float 区分负零和正零；Object 的 no-op 相等忽略键顺序，而 Array 顺序仍然重要。
+源文本的 Integer 域是有符号 64 位。此值超过 JavaScript Number 的安全整数范围，但仍在 i64 内；应使用精确的宿主表示，而非已舍入的浮点值。超出 i64 的类型化 Integer 无法在源码中保持 Integer 身份，因此会被拒绝而不是截断。大型文本标识符应使用 String。Float 区分负零和正零；只有各层 Object 的键顺序和 Array 的元素顺序也一致时，替换才是空操作。
 
 ```rust
 let updated = edit_value("n: 1\n", "n", &Value::Integer("9007199254740993".into()))?;
@@ -1022,9 +1022,9 @@ n: 9007199254740993
 
 由 dotted/reopened 定义拼成的整个中间对象可能占据多个物理范围，因此报告 `EditUnsupported`；已有叶子值仍可修改。容器结构替换不能删除内部注释。失败调用不会返回部分补丁，也不会修改传入的源码。返回文本会重新解析并进行语义检查：目标必须等于替换值，其余值树必须与原文相等。
 
-在绑定中，无效源码会先于路径验证报告普通解析错误信封。非法 wire 载荷是无虚构源码坐标的 `Message` 错误。wire 信封包含 `error`、`reason`、`line`、`line_text`、`span`、`path`、`body`、`canonical`、`spec_section`、`message`；宿主语言的访问器名称见错误章节。`body` 分别承载 `EditInvalidPath` 的十进制路径字节偏移、`EditNotFound` 的 null，以及 `EditUnsupported` 的拒绝原因。
+在绑定中，无效源码会先于路径验证报告普通解析错误信封。非法 wire 载荷是无虚构源码坐标的 `Message` 错误。wire 信封包含 `error`、`reason`、`line`、`line_text`、`span`、`path`、`body`、`canonical`、`spec_section`、`message`；宿主语言的访问器名称见错误章节。`body` 分别承载 `EditInvalidPath` 的十进制路径字节偏移、`EditNotFound` 和 `EditAlreadyExists`（插入或重命名时键名已存在）的 null，以及 `EditUnsupported` 的拒绝原因。
 
-坐标示例描述普通解析错误（`Error` / `ErrorEnvelope`）。Rust 编辑 API 本身返回 `EditError::{InvalidPath, NotFound, Unsupported}`：`InvalidPath { offset }` 指向路径字节，无效源码包装为 `Unsupported`。C ABI 会先验证源码，并向绑定公开普通源码错误信封。这些 Rust 变体不是 wire 信封的字段布局。
+坐标示例描述普通解析错误（`Error` / `ErrorEnvelope`）。Rust 编辑 API 本身返回 `EditError::{InvalidPath, NotFound, AlreadyExists, Unsupported}`：`InvalidPath { offset }` 指向路径字节，无效源码包装为 `Unsupported`。C ABI 会先验证源码，并向绑定公开普通源码错误信封。这些 Rust 变体不是 wire 信封的字段布局。
 
 ## 面向其他语言的 C ABI
 
