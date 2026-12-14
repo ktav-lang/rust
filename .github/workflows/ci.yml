@@ -25,8 +25,17 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
+      - run: node scripts/build-docs.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-docs
+          path: |
+            CHANGELOG*.md
+            README*.md
       - name: Generated docs are byte-identical to their source units
         run: node scripts/build-docs.mjs --check
+      - name: Validate release notes
+        run: python3 scripts/release-notes.py > /dev/null
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -39,6 +48,15 @@ jobs:
         run: cargo doc --all-features --no-deps
         env:
           RUSTDOCFLAGS: "-D warnings"
+
+  package:
+    name: Test unpacked crate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: bash scripts/check-package.sh
 
   lint:
     name: Lint

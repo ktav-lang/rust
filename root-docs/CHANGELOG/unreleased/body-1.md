@@ -1,7 +1,11 @@
 >>>>> lang=en
 ## [Unreleased]
 
+## [0.9.0]
+
 ### Changed
+
+- `to_file` resolves relative paths before serialization and writes via a synced temporary file. New files require hard links. Replacement requires read/write access and a writable directory. Symlinks are refused; concurrent writers and extended metadata are not supported reliably. Serde reports `collect_str` formatting errors; ABI 2 rejects duplicate JSON keys and ambiguous numeric objects.
 
 - **C ABI 2 (0.9 preparation):** add `ktav_edit_value` and `ktav_edit_value_segments` with source/path/replacement-wire byte inputs and the existing output ownership contract. Replacement wire values may be scalars; edit failures use `EditInvalidPath`, `EditNotFound` and `EditUnsupported` in the unchanged ten-field envelope. Source parse/UTF-8 diagnostics retain their 0.9 locations and execute the versioned diagnostic fixtures through both new operations. Native loaders must reject ABI 1. This is not a package release or a binding package-version bump.
 
@@ -31,7 +35,11 @@
 >>>>> lang=ru
 ## [Не выпущено]
 
+## [0.9.0]
+
 ### Изменено
+
+- `to_file` фиксирует относительный путь до сериализации и записывает через синхронизированный временный файл. Для создания нужны жёсткие ссылки, для замены — чтение, запись и доступ на запись в каталог. Символические ссылки отклоняются. Блокировка от конкурентной записи и сохранение расширенных метаданных не гарантируются. Serde возвращает ошибки форматирования `collect_str`; ABI 2 отклоняет дубликаты ключей JSON и неоднозначные числовые объекты.
 
 - **C ABI 2 (подготовка 0.9):** добавлены `ktav_edit_value` и `ktav_edit_value_segments` с byte inputs исходника, пути и replacement wire при прежнем владении output buffers. Wire-замена может быть скаляром; edit-ошибки — `EditInvalidPath`, `EditNotFound` и `EditUnsupported` в неизменном envelope из десяти полей. Source parse/UTF-8 ошибки сохраняют координаты 0.9; versioned diagnostic fixtures исполняются и через обе новые операции. Native-загрузчики обязаны отклонять ABI 1. Это не публикация пакетов и не повышение версий биндингов.
 
@@ -61,7 +69,11 @@
 >>>>> lang=zh
 ## [尚未发布]
 
+## [0.9.0]
+
 ### 变更
+
+- `to_file` 在序列化前确定相对路径，通过已同步的临时文件写入。新建文件需要硬链接，替换需要文件读写权限和可写目录。拒绝符号链接，不保证并发写入保护或扩展元数据保留。Serde 返回 `collect_str` 格式化错误；ABI 2 拒绝重复 JSON 键和有歧义的数字对象。
 
 - **C ABI 2（0.9 准备版本）：** 新增 `ktav_edit_value` 和 `ktav_edit_value_segments`，接受源文档、路径及替换 wire 值的字节输入，沿用原有输出缓冲区所有权。替换值可以是标量；编辑错误使用 `EditInvalidPath`、`EditNotFound` 和 `EditUnsupported`，仍为十字段 envelope。源解析及 UTF-8 诊断保留 0.9 坐标，两个新操作也执行版本化诊断 fixtures。原生加载器必须拒绝 ABI 1。这不发布包，也不提高绑定包版本。
 

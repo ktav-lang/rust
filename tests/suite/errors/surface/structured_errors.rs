@@ -1,4 +1,4 @@
-//! Walks every invalid fixture in `spec/versions/0.8/tests/invalid/` and
+//! Walks every invalid fixture in `spec/versions/0.9/tests/invalid/` and
 //! asserts the parser returns `Error::Structured(kind)` (never the legacy
 //! `Error::Syntax(_)` variant) and that the kind matches the expected
 //! category from the sibling `.json` oracle.
