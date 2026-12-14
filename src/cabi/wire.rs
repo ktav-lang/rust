@@ -250,12 +250,15 @@ impl<'de> Visitor<'de> for WireSeed {
         Ok(WireValue::Bool(b))
     }
     fn visit_i64<E: de::Error>(self, n: i64) -> Result<WireValue, E> {
+        self.child::<E>()?;
         Ok(WireValue::Integer(n.to_string()))
     }
     fn visit_u64<E: de::Error>(self, n: u64) -> Result<WireValue, E> {
+        self.child::<E>()?;
         Ok(WireValue::Integer(n.to_string()))
     }
     fn visit_f64<E: de::Error>(self, n: f64) -> Result<WireValue, E> {
+        self.child::<E>()?;
         if !n.is_finite() {
             return Err(E::custom("NaN / ±Infinity not allowed in Ktav"));
         }
@@ -329,5 +332,34 @@ impl<'de> Visitor<'de> for WireSeed {
             }
         }
         Ok(WireValue::Object(out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::de::value::{Error as DeError, F64Deserializer, I64Deserializer};
+
+    #[test]
+    fn native_numeric_visitors_preserve_kind_and_reserve_tag_depth() {
+        for (n, expected) in [(-0.0, "-0.0"), (1.0, "1.0"), (-1.25, "-1.25")] {
+            let d = F64Deserializer::<DeError>::new(n);
+            assert!(matches!(WireValue::deserialize(d), Ok(WireValue::Float(s)) if s == expected));
+            assert!(matches!(WireSeed(0).deserialize(d), Err(e) if e.to_string() == DEPTH_ERROR));
+        }
+        for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(
+                matches!(WireValue::deserialize(F64Deserializer::<DeError>::new(n)), Err(e) if e.to_string().contains("not allowed"))
+            );
+        }
+        let d = I64Deserializer::<DeError>::new(i64::MIN);
+        assert!(
+            matches!(WireValue::deserialize(d), Ok(WireValue::Integer(s)) if s == i64::MIN.to_string())
+        );
+        assert!(matches!(WireSeed(1).visit_some(d), Err(e) if e.to_string() == DEPTH_ERROR));
+        assert!(matches!(
+            WireSeed(0).visit_none::<DeError>(),
+            Ok(WireValue::Null)
+        ));
     }
 }

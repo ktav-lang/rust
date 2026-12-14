@@ -18,8 +18,6 @@ use crate::parser::inline::keys::{
 pub(in crate::document::parser::inline) struct Scanner<'a, 'b, C: ScanCfg> {
     input: &'a str,
     bytes: &'a [u8],
-    open: u8,
-    close: u8,
     body_object: bool,
     line_num: usize,
     span: Span,
@@ -41,11 +39,9 @@ pub(in crate::document::parser::inline) struct Scanner<'a, 'b, C: ScanCfg> {
 }
 
 impl<'a, 'b, C: ScanCfg> Scanner<'a, 'b, C> {
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::document::parser::inline) fn new(
         input: &'a str,
         open: u8,
-        close: u8,
         body_object: bool,
         line_num: usize,
         span: Span,
@@ -54,8 +50,6 @@ impl<'a, 'b, C: ScanCfg> Scanner<'a, 'b, C> {
         Self {
             input,
             bytes: input.as_bytes(),
-            open,
-            close,
             body_object,
             line_num,
             span,
@@ -81,8 +75,6 @@ impl<'a, 'b, C: ScanCfg> Scanner<'a, 'b, C> {
         let input = self.input;
         let bytes = self.bytes;
         let len = bytes.len();
-        let open = self.open;
-        let close = self.close;
         let body_object = self.body_object;
         let mut i = self.i;
         let mut depth = self.depth;
@@ -321,9 +313,7 @@ impl<'a, 'b, C: ScanCfg> Scanner<'a, 'b, C> {
                         continue;
                     } else {
                         // Count in place.
-                        if C::DECREMENT_ANY_CLOSER || b == open {
-                            depth += 1;
-                        }
+                        depth += 1;
                         if C::USE_STACK {
                             // Save the enclosing key-position and raw
                             // state (§ 5.8.5, R4-F1 / R6-F1).
@@ -357,113 +347,90 @@ impl<'a, 'b, C: ScanCfg> Scanner<'a, 'b, C> {
                     }
                 }
                 b'}' | b']' if !C::CLOSER_LITERAL => {
-                    if !C::DECREMENT_ANY_CLOSER && b != close {
-                        // find's other-kind closer: restore-only, no
-                        // depth change.
-                        if C::TRACK_QUOTES {
-                            let want = if b == b']' { b'[' } else { b'{' };
-                            if stack.last().is_some_and(|f| f.kind() == want) {
-                                let f = stack.pop().unwrap();
-                                in_key = f.saved_in_key();
-                                seg_start = if C::RESTORE_SEG_ON_MATCH {
-                                    f.saved_seg_start()
-                                } else {
-                                    // The closer itself consumed a
-                                    // position, so segment-start
-                                    // tracking stays off until the
-                                    // next re-arm (quirk 3).
-                                    false
-                                };
-                            } else {
-                                seg_start = false;
+                    // Both closer kinds decrement the shared
+                    // depth: a nested compound of the OTHER
+                    // delimiter type still closes (an array item
+                    // may be an object and vice versa). An
+                    // unescaped closer ALWAYS ends raw mode and is
+                    // structural (R5-F3):
+                    // `<inline-raw-scalar>` terminates on the
+                    // FIRST unescaped `,`, `}`, or `]` regardless
+                    // of which scope it belongs to — raw mode only
+                    // makes leading openers literal (§ 5.8.5).
+                    raw = false;
+                    depth -= 1;
+                    if depth == 0 {
+                        // A closer that returns depth to zero
+                        // must be the body's own closer; a crossed
+                        // one (e.g. `[{a: 1]`) is not a matching
+                        // closer (§ 5.2's matching-closer rule).
+                        break ScanStop::Closer { idx: i, byte: b };
+                    }
+                    // Nested closer: pop it only when it matches
+                    // the most recently opened compound kind
+                    // (compare the stored OPENER to the closer's
+                    // matching opener, R4-F2), so crossed closers
+                    // don't corrupt tracking.
+                    let want = if b == b']' { b'[' } else { b'{' };
+                    if C::RECORD_BOUNDS {
+                        // The span's standalone scan stops at the FIRST
+                        // closer that returns its own counter to zero —
+                        // global `depth` back to `entry - 1`. That byte is
+                        // now, and the top frame is the span in question
+                        // (everything opened above it died at strictly
+                        // higher depths). Kind match: the pop below records
+                        // a pure pair. Crossed: the standalone said
+                        // `NotFound` HERE, so the frame must never record,
+                        // no matter how far the walk continues past it.
+                        match open_at.last_mut() {
+                            Some(top) if depth == top.2 - 1 => {
+                                if !stack.last().is_some_and(|f| f.kind() == want) {
+                                    top.1 = false;
+                                }
                             }
+                            // Defense in depth: the walk somehow passed
+                            // the stop byte without stopping — treat the
+                            // span as dead.
+                            Some(top) if depth < top.2 - 1 => top.1 = false,
+                            _ => {}
                         }
-                    } else {
-                        // Both closer kinds decrement the shared
-                        // depth: a nested compound of the OTHER
-                        // delimiter type still closes (an array item
-                        // may be an object and vice versa). An
-                        // unescaped closer ALWAYS ends raw mode and is
-                        // structural (R5-F3):
-                        // `<inline-raw-scalar>` terminates on the
-                        // FIRST unescaped `,`, `}`, or `]` regardless
-                        // of which scope it belongs to — raw mode only
-                        // makes leading openers literal (§ 5.8.5).
-                        raw = false;
-                        depth -= 1;
-                        if depth == 0 {
-                            // A closer that returns depth to zero
-                            // must be the body's own closer; a crossed
-                            // one (e.g. `[{a: 1]`) is not a matching
-                            // closer (§ 5.2's matching-closer rule).
-                            break ScanStop::Closer { idx: i, byte: b };
-                        }
-                        // Nested closer: pop it only when it matches
-                        // the most recently opened compound kind
-                        // (compare the stored OPENER to the closer's
-                        // matching opener, R4-F2), so crossed closers
-                        // don't corrupt tracking.
-                        let want = if b == b']' { b'[' } else { b'{' };
+                    }
+                    if stack.last().is_some_and(|f| f.kind() == want) {
+                        let f = stack.pop().unwrap();
                         if C::RECORD_BOUNDS {
-                            // The span's standalone scan stops at the FIRST
-                            // closer that returns its own counter to zero —
-                            // global `depth` back to `entry - 1`. That byte is
-                            // now, and the top frame is the span in question
-                            // (everything opened above it died at strictly
-                            // higher depths). Kind match: the pop below records
-                            // a pure pair. Crossed: the standalone said
-                            // `NotFound` HERE, so the frame must never record,
-                            // no matter how far the walk continues past it.
-                            match open_at.last_mut() {
-                                Some(top) if depth == top.2 - 1 => {
-                                    if !stack.last().is_some_and(|f| f.kind() == want) {
-                                        top.1 = false;
-                                    }
-                                }
-                                // Defense in depth: the walk somehow passed
-                                // the stop byte without stopping — treat the
-                                // span as dead.
-                                Some(top) if depth < top.2 - 1 => top.1 = false,
-                                _ => {}
+                            let (open, pure, entry) =
+                                open_at.pop().expect("open_at parallels the scope stack");
+                            if pure && depth == entry - 1 {
+                                pairs_out.push((open, i));
                             }
                         }
-                        if stack.last().is_some_and(|f| f.kind() == want) {
-                            let f = stack.pop().unwrap();
-                            if C::RECORD_BOUNDS {
-                                let (open, pure, entry) =
-                                    open_at.pop().expect("open_at parallels the scope stack");
-                                if pure && depth == entry - 1 {
-                                    pairs_out.push((open, i));
-                                }
-                            }
-                            if C::RESTORE_IN_KEY_ON_MATCH {
-                                in_key = f.saved_in_key();
-                            }
-                            if C::TRACK_QUOTES {
-                                seg_start = if C::RESTORE_SEG_ON_MATCH {
-                                    f.saved_seg_start()
-                                } else {
-                                    // The `}`/`]` itself consumed a
-                                    // position, so segment-start
-                                    // tracking stays off until the
-                                    // next re-arm (quirk 3).
-                                    false
-                                };
-                                if C::RESTORE_RAW_ON_MATCH {
-                                    // Per-scope raw tracking
-                                    // (§ 5.8.5, R4-F1 / R4-F2).
-                                    raw = f.saved_raw();
-                                }
-                            }
-                        } else if C::MISMATCH_SEG_FALSE && C::TRACK_QUOTES {
-                            seg_start = false;
+                        if C::RESTORE_IN_KEY_ON_MATCH {
+                            in_key = f.saved_in_key();
                         }
-                        // The closed compound consumed the value
-                        // position (§ 5.8.5) — identical in every
-                        // find/scan config (R8-F2, was quirk 1).
-                        if C::CLEAR_VS_ON_NESTED_CLOSE {
-                            value_start = false;
+                        if C::TRACK_QUOTES {
+                            seg_start = if C::RESTORE_SEG_ON_MATCH {
+                                f.saved_seg_start()
+                            } else {
+                                // The `}`/`]` itself consumed a
+                                // position, so segment-start
+                                // tracking stays off until the
+                                // next re-arm (quirk 3).
+                                false
+                            };
+                            if C::RESTORE_RAW_ON_MATCH {
+                                // Per-scope raw tracking
+                                // (§ 5.8.5, R4-F1 / R4-F2).
+                                raw = f.saved_raw();
+                            }
                         }
+                    } else if C::MISMATCH_SEG_FALSE && C::TRACK_QUOTES {
+                        seg_start = false;
+                    }
+                    // The closed compound consumed the value
+                    // position (§ 5.8.5) — identical in every
+                    // find/scan config (R8-F2, was quirk 1).
+                    if C::CLEAR_VS_ON_NESTED_CLOSE {
+                        value_start = false;
                     }
                 }
                 _ => {

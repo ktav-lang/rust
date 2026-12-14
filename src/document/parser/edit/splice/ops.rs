@@ -7,7 +7,6 @@ use super::{parse_index, plan_value, PlanCtx};
 use crate::edit::EditError;
 use crate::render::helpers::push_escaped_key_segment;
 use crate::value::Value;
-use crate::whitespace::is_ktav_whitespace;
 
 pub(super) fn unsupported(reason: &str) -> EditError {
     EditError::Unsupported {
@@ -72,69 +71,6 @@ pub(super) fn line_end_with_eol(text: &str, pos: usize) -> usize {
         }
         None => text.len(),
     }
-}
-
-/// Диапазон байтов ключа пары: от colon назад до границы сегмента.
-/// Грамматика парсера: quoted-сегмент (", ', `) открывается только на
-/// старте сегмента, его содержимое (включая , { [ .) прозрачно для
-/// границ; `\` экранирует следующий байт. BOM не входит в диапазон.
-pub(super) fn pair_key_range(text: &str, colon: usize) -> (usize, usize) {
-    let key_end = text[..colon].trim_end_matches(is_ktav_whitespace).len();
-    let mut start = line_start(text, colon);
-    if start == 0 {
-        // BOM — метаданные исходника, не часть ключа первой пары.
-        start = crate::parser::leading_bom_len(text);
-    }
-    let bytes = text.as_bytes();
-    let mut boundary = start;
-    let mut i = start;
-    let mut seg_start = true;
-    while i < colon {
-        if seg_start {
-            // § 5.3: пробелы вокруг сегмента; quoted-сегмент открывается
-            // только на старте сегмента.
-            let ws_len =
-                text[i..colon].len() - text[i..colon].trim_start_matches(is_ktav_whitespace).len();
-            i += ws_len;
-            if i < colon && matches!(bytes[i], b'"' | b'\'' | b'`') {
-                let quote = bytes[i];
-                i += 1;
-                while i < colon {
-                    match bytes[i] {
-                        _ if bytes[i] == b'\\' => i += 2,
-                        _ if bytes[i] == quote => {
-                            i += 1;
-                            break;
-                        }
-                        _ => i += 1,
-                    }
-                }
-                seg_start = false;
-                continue;
-            }
-            seg_start = false;
-        }
-        match bytes[i] {
-            b'\\' => {
-                i += 2;
-                continue;
-            }
-            b'.' => {
-                seg_start = true;
-                boundary = i + 1;
-            }
-            b',' | b'{' | b'[' => {
-                boundary = i + 1;
-                seg_start = true;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    let lead = text[boundary..key_end]
-        .trim_start_matches(is_ktav_whitespace)
-        .len();
-    (key_end - lead, key_end)
 }
 
 /// Текст новой пары `key: value` (или `key:: value` по needs_raw):

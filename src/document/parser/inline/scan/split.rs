@@ -242,9 +242,8 @@ pub(crate) fn split_top_level<'a>(
     // Slow path (object body with quote bytes): track key/value and
     // segment-start state so quoted KEYS are comma-opaque.
     let object = body == InlineBody::Object;
-    let (open, close) = if object { (b'{', b'}') } else { (b'[', b']') };
-    let mut sc: Scanner<'_, '_, SplitQ> =
-        Scanner::new(input, open, close, object, line_num, span, bounds);
+    let open = if object { b'{' } else { b'[' };
+    let mut sc: Scanner<'_, '_, SplitQ> = Scanner::new(input, open, object, line_num, span, bounds);
     sc.in_key = object;
     sc.seg_start = object;
     sc.value_start = !object;
@@ -323,9 +322,9 @@ fn split_top_level_fast<'a>(
     bounds: InlineBounds<'_>,
 ) -> Vec<&'a str> {
     let object = body == InlineBody::Object;
-    let (open, close) = if object { (b'{', b'}') } else { (b'[', b']') };
+    let open = if object { b'{' } else { b'[' };
     let mut sc: Scanner<'_, '_, SplitFast> =
-        Scanner::new(input, open, close, object, line_num, span, bounds);
+        Scanner::new(input, open, object, line_num, span, bounds);
     sc.in_key = object;
     sc.seg_start = object;
     sc.value_start = !object;
@@ -396,7 +395,6 @@ fn run_find<C: ScanCfg>(input: &str, open: u8, close: u8, object: bool) -> Optio
     let mut sc: Scanner<'_, '_, C> = Scanner::new(
         input,
         open,
-        close,
         object,
         0,
         Span::EMPTY,
@@ -574,7 +572,6 @@ fn run_scan<C: ScanCfg>(
     let mut sc: Scanner<'_, '_, C> = Scanner::new(
         input,
         open,
-        close,
         object,
         line_num,
         span,
@@ -628,5 +625,62 @@ fn run_scan<C: ScanCfg>(
             InlineCloserScan::NotFound
         }
         ScanStop::BadEscape(e) => InlineCloserScan::BadEscape(e),
+    }
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+
+    #[test]
+    fn memo_and_live_scan_split_the_same_physical_pairs() {
+        for first in [
+            r#"a: [1, {b: x\,y}]"#,
+            r#""a,b": [{"x,y": z}, 2]"#,
+            r#"a: {b:: [literal, c: 3}"#,
+        ] {
+            let src = format!("{{{first},keep: 4}}");
+            let mut pairs = Vec::new();
+            assert!(
+                matches!(scan_inline_closer_with_bounds(&src, b'{', b'}', 1, Span::EMPTY, &mut pairs), InlineCloserScan::Found(i) if i == src.len()-1)
+            );
+            assert!(!pairs.is_empty());
+            for bounds in [
+                InlineBounds::over(&src, &pairs),
+                InlineBounds::for_input(&src),
+            ] {
+                let parts = split_top_level(
+                    &src[1..src.len() - 1],
+                    1,
+                    Span::EMPTY,
+                    InlineBody::Object,
+                    bounds,
+                    has_quote_bytes(src.as_bytes()),
+                )
+                .unwrap();
+                assert_eq!(parts, [first, "keep: 4"]);
+            }
+        }
+    }
+
+    #[test]
+    fn unclosed_or_crossed_children_do_not_hide_the_next_comma() {
+        for input in [
+            "a: [1,b: 2",
+            "a: [1},b: 2",
+            "a: {x: 1],b: 2",
+            r#""a": [1,b: 2"#,
+        ] {
+            let parts = split_top_level(
+                input,
+                1,
+                Span::EMPTY,
+                InlineBody::Object,
+                InlineBounds::for_input(input),
+                has_quote_bytes(input.as_bytes()),
+            )
+            .unwrap();
+            assert_eq!(parts, [input.split_once(',').unwrap().0, "b: 2"]);
+        }
     }
 }

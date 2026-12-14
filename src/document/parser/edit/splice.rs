@@ -135,7 +135,7 @@ pub(crate) fn apply<S: AsRef<str>>(
     // Тело значения и якорь маркерной зоны; для Block — роль
     // (anchor есть ⇒ значение пары, нет ⇒ элемент массива).
     let (body, anchor, block_item_role): ((u32, u32), u32, bool) = match slot {
-        Slot::Pair { colon, body } => (body, colon, false),
+        Slot::Pair { colon, body, .. } => (body, colon, false),
         Slot::Item { start, body } => (body, start, false),
         Slot::Block { start, end, anchor } => {
             ((start, end), anchor.unwrap_or(start), anchor.is_none())
@@ -244,6 +244,16 @@ pub(crate) fn apply<S: AsRef<str>>(
                     from: a + 1,
                     prefix: [ws_raw, ""],
                     body: inline_body(replacement, false)?,
+                }
+            }
+            // Без разделителя начальный `:` строки стал бы raw-маркером.
+            (SlotKind::Pair, Value::String(s))
+                if !existing_raw && ws_plain.is_empty() && s.starts_with(':') =>
+            {
+                SplicePlan {
+                    from: b0,
+                    prefix: [" ", ""],
+                    body: inline_body(replacement, true)?,
                 }
             }
             // Остальное: маркер не меняется; encoder обеспечивает

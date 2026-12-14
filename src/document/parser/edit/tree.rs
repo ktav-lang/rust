@@ -46,7 +46,11 @@ pub(crate) enum Slot {
     /// Значение пары `key: value` / `key:: value`: `colon` — байт
     /// первого `:` (точка, откуда можно менять маркер), `body` —
     /// точные байты тела значения.
-    Pair { colon: u32, body: (u32, u32) },
+    Pair {
+        key_start: u32,
+        colon: u32,
+        body: (u32, u32),
+    },
     /// Элемент массива в свою строку / сегмент inline-массива: `start` —
     /// первый байт содержимого (включая маркер `::`), `body` — байты тела.
     Item { start: u32, body: (u32, u32) },
@@ -365,6 +369,7 @@ fn position_inline(
                     kind: Kind::Scalar,
                     inline: true,
                     slot: Some(Slot::Pair {
+                        key_start: seg_base,
                         colon: colon_abs,
                         body: (off_in_line(trimmed, seg_base, v), seg_end),
                     }),
@@ -375,6 +380,7 @@ fn position_inline(
                 let value_abs = off_in_line(trimmed, seg_base, v);
                 let mut n = inline_child(v, value_abs, line_num, span, depth, scan)?;
                 n.slot = Some(Slot::Pair {
+                    key_start: seg_base,
                     colon: colon_abs,
                     body: (value_abs, seg_end),
                 });
@@ -658,6 +664,7 @@ impl<'a> Builder<'a> {
                 require_sep_end(after, line_num, line_start, colon as u32, colon_off + 2, ts)?;
                 let body = after.trim_matches(is_ktav_whitespace);
                 let node = Node::scalar(Slot::Pair {
+                    key_start: ts.start,
                     colon: colon_off,
                     body: (off_in_line(line, ts.start, body), ts.end),
                 });
@@ -672,6 +679,7 @@ impl<'a> Builder<'a> {
                 match &vs {
                     ValueShape::Scalar | ValueShape::EmptyString => {
                         let node = Node::scalar(Slot::Pair {
+                            key_start: ts.start,
                             colon: colon_off,
                             body: (value_start, ts.end),
                         });
@@ -680,6 +688,7 @@ impl<'a> Builder<'a> {
                     ValueShape::EmptyObject => self.insert_pair(
                         key,
                         Node::empty_object(Slot::Pair {
+                            key_start: ts.start,
                             colon: colon_off,
                             body: (value_start, ts.end),
                         }),
@@ -689,6 +698,7 @@ impl<'a> Builder<'a> {
                     ValueShape::EmptyArray => self.insert_pair(
                         key,
                         Node::empty_array(Slot::Pair {
+                            key_start: ts.start,
                             colon: colon_off,
                             body: (value_start, ts.end),
                         }),
@@ -737,6 +747,7 @@ impl<'a> Builder<'a> {
                         // (дети остаются inline=true).
                         node.inline = false;
                         node.slot = Some(Slot::Pair {
+                            key_start: ts.start,
                             colon: colon_off,
                             body: (value_start, ts.end),
                         });

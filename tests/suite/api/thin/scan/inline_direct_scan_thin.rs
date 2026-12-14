@@ -467,3 +467,42 @@ fn integer_edges_distinguish_strings_from_lossy_numbers() {
         }
     }
 }
+
+#[test]
+fn empty_leaves_do_not_consume_an_extra_inline_level() {
+    for depth in 126..=130 {
+        for (open, close) in [("[", "]"), ("{a: ", "}")] {
+            for leaf in ["[]", "[\u{a0}]", "{}", "{ }", "[1]", "{x: 1}"] {
+                let src = format!("k: {}{leaf}{}", open.repeat(depth), close.repeat(depth));
+                let levels = depth + usize::from(leaf.contains('1'));
+                if levels <= 128 {
+                    let tree = ktav::parse(&src).unwrap();
+                    assert_eq!(ktav::parse_strict(&src).unwrap(), tree);
+                    assert_eq!(ktav::parse(&ktav::format_str(&src).unwrap()).unwrap(), tree);
+                    ktav::from_str::<serde::de::IgnoredAny>(&src).unwrap();
+                    let events = collect(&src).unwrap();
+                    let (begin, end) = if leaf.starts_with('[') {
+                        (Ev::BeginArray, Ev::EndArray)
+                    } else {
+                        (Ev::BeginObject, Ev::EndObject)
+                    };
+                    let i = 2 + depth * if open == "[" { 1 } else { 2 };
+                    assert_eq!(events[i], begin);
+                    assert_eq!(events[events.len() - depth - 2], end);
+                } else {
+                    let err = ktav::parse(&src).unwrap_err();
+                    assert!(
+                        matches!(&err, Error::Structured(ErrorKind::MalformedInlineCompound {detail,..}) if detail == "nesting depth exceeds limit (128)")
+                    );
+                    assert_eq!(collect(&src).unwrap_err().to_string(), err.to_string());
+                    assert_eq!(
+                        ktav::from_str::<serde::de::IgnoredAny>(&src)
+                            .unwrap_err()
+                            .to_string(),
+                        err.to_string()
+                    );
+                }
+            }
+        }
+    }
+}

@@ -108,7 +108,7 @@ pub(super) fn apply<S: AsRef<str>>(text: &str, segments: &[S]) -> Result<String,
     }
     // Восстанавливаем физический dotted-префикс, даже если reopen снял слот предка.
     let (colon, end) = match slot {
-        Slot::Pair { colon, body } => (colon as usize, body.1 as usize),
+        Slot::Pair { colon, body, .. } => (colon as usize, body.1 as usize),
         Slot::Block {
             anchor: Some(colon),
             end,
@@ -168,7 +168,7 @@ fn matches_expected(candidate: &str, expected: &Value) -> bool {
 /// Диапазон удаления: [from, to) в исходнике.
 fn removal_range(text: &str, slot: Slot) -> (usize, usize) {
     let (anchor, end) = match slot {
-        Slot::Pair { colon, body } => (colon as usize, body.1 as usize),
+        Slot::Pair { colon, body, .. } => (colon as usize, body.1 as usize),
         Slot::Item { start, body } => (start as usize, body.1 as usize),
         Slot::Block { start, end, .. } => (start as usize, end as usize),
     };

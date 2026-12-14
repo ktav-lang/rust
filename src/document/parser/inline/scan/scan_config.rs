@@ -142,10 +142,6 @@ pub(in crate::document::parser::inline) trait ScanCfg {
     /// split: sub-scan a candidate nested compound with its own pair
     /// ([`scan_inline_closer`]) and jump over it.
     const OPENER_JUMP: bool;
-    /// find/scan: BOTH closer kinds decrement the shared depth and
-    /// the depth-0 closer must be the body's own kind; split: unused
-    /// (`}`/`]` are literal there).
-    const DECREMENT_ANY_CLOSER: bool;
     /// split: `}`/`]` are ordinary content (§ 5.8.5 shields commas
     /// only inside value-start compounds).
     const CLOSER_LITERAL: bool;
@@ -205,7 +201,6 @@ impl ScanCfg for FindFast {
     const TRACK_QUOTES: bool = false;
     const USE_STACK: bool = true;
     const OPENER_JUMP: bool = false;
-    const DECREMENT_ANY_CLOSER: bool = true;
     const CLOSER_LITERAL: bool = false;
     const VALIDATE_ESCAPES: bool = false;
     const TRACK_RAW: bool = true;
@@ -233,7 +228,6 @@ impl ScanCfg for FindQ {
     const TRACK_QUOTES: bool = true;
     const USE_STACK: bool = true;
     const OPENER_JUMP: bool = false;
-    const DECREMENT_ANY_CLOSER: bool = true;
     const CLOSER_LITERAL: bool = false;
     const VALIDATE_ESCAPES: bool = false;
     const TRACK_RAW: bool = true;
@@ -261,7 +255,6 @@ impl ScanCfg for ScanFast {
     const TRACK_QUOTES: bool = false;
     const USE_STACK: bool = true;
     const OPENER_JUMP: bool = false;
-    const DECREMENT_ANY_CLOSER: bool = true;
     const CLOSER_LITERAL: bool = false;
     const VALIDATE_ESCAPES: bool = true;
     const TRACK_RAW: bool = true;
@@ -288,7 +281,6 @@ impl ScanCfg for ScanQ {
     const TRACK_QUOTES: bool = true;
     const USE_STACK: bool = true;
     const OPENER_JUMP: bool = false;
-    const DECREMENT_ANY_CLOSER: bool = true;
     const CLOSER_LITERAL: bool = false;
     const VALIDATE_ESCAPES: bool = true;
     const TRACK_RAW: bool = true;
@@ -313,7 +305,6 @@ impl ScanCfg for SplitFast {
     const TRACK_QUOTES: bool = false;
     const USE_STACK: bool = false;
     const OPENER_JUMP: bool = true;
-    const DECREMENT_ANY_CLOSER: bool = false;
     const CLOSER_LITERAL: bool = true;
     const VALIDATE_ESCAPES: bool = false;
     const TRACK_RAW: bool = false;
@@ -337,7 +328,6 @@ impl ScanCfg for SplitQ {
     const TRACK_QUOTES: bool = true;
     const USE_STACK: bool = false;
     const OPENER_JUMP: bool = true;
-    const DECREMENT_ANY_CLOSER: bool = false;
     const CLOSER_LITERAL: bool = true;
     const VALIDATE_ESCAPES: bool = false;
     const TRACK_RAW: bool = false;

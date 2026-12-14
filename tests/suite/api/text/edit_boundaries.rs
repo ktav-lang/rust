@@ -624,3 +624,65 @@ fn reordering_is_not_a_no_op_even_in_arrays() {
         );
     }
 }
+
+#[test]
+fn compact_inline_pair_keeps_leading_colons_as_data() {
+    for sep in [":", "::"] {
+        for gap in ["", " ", "\t", "\u{a0}"] {
+            for text in [":", "::", ":start", "::雪", ""] {
+                let src = format!("cfg: {{k{sep}{gap}old, keep: 1}}\r\n");
+                let wire = serde_json::to_string(text).unwrap();
+                let out = replacement(&src, "cfg.k", &Value::String(text.into()), &wire);
+                let extra = if sep == ":" && gap.is_empty() && text.starts_with(':') {
+                    " "
+                } else {
+                    ""
+                };
+                assert_eq!(out, src.replace("old", &format!("{extra}{text}")));
+                assert_eq!(
+                    parse(&out).unwrap(),
+                    parse(&format!("cfg: {{k:: {text}, keep: 1}}")).unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rename_uses_the_physical_pair_not_quotes_in_previous_values() {
+    for quote in ['"', '\'', '`'] {
+        for prev in [
+            format!("foo.{quote}bar"),
+            format!("雪[{quote}bar"),
+            format!("x{{{quote}bar"),
+        ] {
+            for sep in [":", "::"] {
+                let src = format!("\u{feff}cfg: {{a{sep} {prev}, p.  b  : 2, keep: 3}}\r\n");
+                let expected = src.replace("  b  ", "  新  ");
+                assert_eq!(rename_key(&src, "cfg.p.b", "新").unwrap(), expected);
+                assert_eq!(
+                    rename_key_segments(&src, &["cfg", "p", "b"], "新").unwrap(),
+                    expected
+                );
+                assert_eq!(rename_key(&expected, "cfg.p.新", "b").unwrap(), src);
+                #[cfg(feature = "cabi")]
+                {
+                    assert_eq!(
+                        ktav::cabi::rename_key(src.as_bytes(), b"cfg.p.b", "新".as_bytes())
+                            .unwrap(),
+                        expected.as_bytes()
+                    );
+                    assert_eq!(
+                        ktav::cabi::rename_key_segments(
+                            src.as_bytes(),
+                            br#"["cfg","p","b"]"#,
+                            "新".as_bytes()
+                        )
+                        .unwrap(),
+                        expected.as_bytes()
+                    );
+                }
+            }
+        }
+    }
+}
