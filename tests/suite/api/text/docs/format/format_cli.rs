@@ -209,11 +209,31 @@ fn non_utf8_path_is_reported_byte_for_byte() {
     let mut path = write_temp("native", "");
     fs::remove_file(&path).unwrap();
     path.set_extension(std::ffi::OsStr::from_bytes(b"\xff"));
-    let mut file = fs::OpenOptions::new()
+    let mut file = match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
-        .unwrap();
+    {
+        Ok(file) => file,
+        // APFS может отклонить само имя файла (EILSEQ).
+        #[cfg(target_os = "macos")]
+        Err(err) if err.raw_os_error() == Some(92) => {
+            let out = Command::new(bin())
+                .arg("--check")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            assert!(out.stdout.is_empty());
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                stderr.contains(&format!("ktav-fmt: {}:", path.display())),
+                "{stderr}"
+            );
+            return;
+        }
+        Err(err) => panic!("{}: {err}", path.display()),
+    };
     file.write_all(b"a: {b: 1}\n").unwrap();
     drop(file);
     let out = Command::new(bin())
