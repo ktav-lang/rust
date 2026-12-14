@@ -788,3 +788,92 @@ fn verbatim_closers_use_all_inline_whitespace() {
     );
     assert_eq!(out, "a: [\n    ((\nx\n\u{200b}))\ny\n    ))\n]");
 }
+
+#[test]
+fn reopened_outer_range_only_owns_edits_inside_it() {
+    for eol in ["\n", "\r", "\r\n"] {
+        let src =
+            "\u{feff}cfg: {a:{k: old}, keep: 1}\n## note\ncfg.extra: {x: old}".replace('\n', eol);
+        let value = Value::String("first\nsecond".into());
+        let expected = "\u{feff}cfg: {\n    a: {\n        k: ((\nfirst\nsecond\n        ))\n    }\n    keep: 1\n}\n## note\ncfg.extra: {x: old}".replace('\n',eol);
+        assert_eq!(
+            replacement(&src, "cfg.a.k", &value, r#""first\nsecond""#),
+            expected
+        );
+        check_string_insert(
+            &src,
+            "cfg.a.new",
+            "first\nsecond",
+            &expected.replace("k: ((", &format!("k: old{eol}        new: ((")),
+        );
+        let external = replacement(&src, "cfg.extra.x", &value, r#""first\nsecond""#);
+        assert_eq!(
+            external,
+            src.replace(
+                "{x: old}",
+                &format!("{{{eol}    x: (({eol}first{eol}second{eol}    )){eol}}}")
+            )
+        );
+    }
+}
+
+#[test]
+fn reopened_array_width_counts_unicode_scalars() {
+    for width in [99, 100, 101] {
+        let line = "cfg: {a: [{k: old}]}";
+        let text = "界".repeat(width - line.len() + 3);
+        let src = format!("{line}\ncfg.more: 2");
+        let out = replacement(
+            &src,
+            "cfg.a.0.k",
+            &Value::String(text.as_str().into()),
+            &format!("\"{text}\""),
+        );
+        assert_eq!(
+            parse(&out).unwrap(),
+            parse(&src.replace("old", &text)).unwrap()
+        );
+        assert_eq!(out.contains("cfg: {\n"), width > 100);
+        if width <= 100 {
+            assert_eq!(out, src.replace("old", &text));
+        }
+    }
+}
+
+#[test]
+fn rendered_data_does_not_change_multiline_mode() {
+    let value = parse(
+        r#"{text: first((\nsecond, raw: ((, items: [key: ((, x\ny], "a:b": \u0020padded\nz, end: ok}"#,
+    )
+    .unwrap();
+    let wire = r#"{"text":"first((\nsecond","raw":"((","items":["key: ((","x\ny"],"a:b":" padded\nz","end":"ok"}"#;
+    for eol in ["\n", "\r", "\r\n"] {
+        let src = format!("cfg: old{eol}");
+        let out = replacement(&src, "cfg", &value, wire);
+        let expected = "cfg: {\n    text: (\n        first((\n        second\n    )\n    raw:: ((\n    items: [\n        key: ((\n        (\n            x\n            y\n        )\n    ]\n    \"a:b\": ((\n padded\nz\n    ))\n    end: ok\n}\n".replace('\n',eol);
+        assert_eq!(out, expected);
+        let before = format!("## start{eol}");
+        let after = format!("## start{eol}{expected}");
+        assert_eq!(insert_value(&before, "cfg", &value).unwrap(), after);
+        assert_eq!(
+            insert_value_segments(&before, &["cfg"], &value).unwrap(),
+            after
+        );
+        #[cfg(feature = "cabi")]
+        {
+            assert_eq!(
+                ktav::cabi::insert_value(before.as_bytes(), b"cfg", wire.as_bytes()).unwrap(),
+                after.as_bytes()
+            );
+            assert_eq!(
+                ktav::cabi::insert_value_segments(
+                    before.as_bytes(),
+                    br#"["cfg"]"#,
+                    wire.as_bytes()
+                )
+                .unwrap(),
+                after.as_bytes()
+            );
+        }
+    }
+}

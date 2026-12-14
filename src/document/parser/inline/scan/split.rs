@@ -658,11 +658,36 @@ mod boundary_tests {
     }
 
     #[test]
+    fn quoted_segments_and_bad_escapes_at_nested_offsets() {
+        for quote in ['"', '\'', '`'] {
+            let prefix = format!("[{{x.\u{3000}{quote}界,]}}");
+            for tail in ["", "\\", "\\\\", "\\\"", "\u{00a0}"] {
+                let input = format!("{prefix}{tail}");
+                assert!(matches!(
+                    scan_inline_closer(&input, b'[', b']', 7, Span::EMPTY),
+                    InlineCloserScan::NotFound
+                ));
+            }
+            let input = format!("{prefix}{quote}: [界\\t]}}]");
+            let end = 11 + u32::try_from(input.len()).unwrap();
+            let start = 11 + u32::try_from(input.find('\\').unwrap()).unwrap();
+            let result = scan_inline_closer(&input, b'[', b']', 7, Span::new(11, end));
+            assert!(
+                matches!(result, InlineCloserScan::BadEscape(Error::Structured(ErrorKind::BadEscapeSequence {line:7,span,..})) if span.start==start && span.end==start+2)
+            );
+        }
+    }
+
+    #[test]
     fn memo_and_live_scan_split_the_same_physical_pairs() {
         for first in [
             r#"a: [1, {b: x\,y}]"#,
             r#""a,b": [{"x,y": z}, 2]"#,
             r#"a: {b:: [literal, c: 3}"#,
+            r#"a: [{b: :[scalar, c: x{literal}, {d: [x\,y, z]}]"#,
+            r#"a: {p\.q.　'x,y': [1,2], k:: {literal}"#,
+            r#"a: {`x,y`: [\:abc, foo[bar], b: x[scalar}"#,
+            r#"a: [{k:: [raw, next: {q: [1,2]}}, :{scalar]"#,
         ] {
             let src = format!("{{{first},keep: 4}}");
             let mut pairs = Vec::new();

@@ -959,19 +959,33 @@ fn check_wire_depth(lib: &libloading::Library) {
             ("null", "null"),
             (r#""雪""#, r#""雪""#),
         ] {
-            let wrap = |v: &str| format!("{}{v}{}", "[".repeat(depth), "]".repeat(depth));
-            let canonical = wrap(tagged);
-            for input in [wrap(leaf), canonical.clone()] {
-                let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
-                if depth + usize::from(leaf != tagged) > 130 {
-                    assert_eq!(rc, 1, "{depth} {leaf}");
-                    assert!(out.is_empty());
-                    assert!(err.contains("nesting limit exceeded"), "{err}");
-                } else {
-                    assert_eq!(rc, 0, "{err}");
-                    let (rc, back, err) = call(lib, b"ktav_loads", &out);
-                    assert_eq!(rc, 0, "{err}");
-                    assert_eq!(back, canonical.as_bytes());
+            for mixed in [false, true] {
+                let wrap = |v: &str| {
+                    if !mixed {
+                        return format!("{}{v}{}", "[".repeat(depth), "]".repeat(depth));
+                    }
+                    let extra = if depth % 2 == 1 { ("[", "]") } else { ("", "") };
+                    format!(
+                        "{}{}{v}{}{}",
+                        r#"{"x":["#.repeat(depth / 2),
+                        extra.0,
+                        extra.1,
+                        "]}".repeat(depth / 2)
+                    )
+                };
+                let canonical = wrap(tagged);
+                for input in [wrap(leaf), canonical.clone()] {
+                    let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
+                    if depth + usize::from(leaf != tagged) > 130 {
+                        assert_eq!(rc, 1, "{depth} {leaf}");
+                        assert!(out.is_empty());
+                        assert!(err.contains("nesting limit exceeded"), "{err}");
+                    } else {
+                        assert_eq!(rc, 0, "{err}");
+                        let (rc, back, err) = call(lib, b"ktav_loads", &out);
+                        assert_eq!(rc, 0, "{err}");
+                        assert_eq!(back, canonical.as_bytes());
+                    }
                 }
             }
         }

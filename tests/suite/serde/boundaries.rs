@@ -777,3 +777,37 @@ fn specialized_bytes_write_arrays_but_read_utf8_strings() {
     check::<true>();
     check::<false>();
 }
+
+#[test]
+fn nested_order_and_marker_strings_round_trip() {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    struct Ordered {
+        z: String,
+        a: Vec<String>,
+    }
+    for text in [
+        "first((\nsecond",
+        " padded\nz",
+        ":: x",
+        ":start",
+        "\u{feff}key",
+        "## note",
+        "((",
+        "x\n))\ny",
+    ] {
+        let item = Ordered {
+            z: text.into(),
+            a: vec![text.into(), "true".into()],
+        };
+        let direct = to_string(&item).unwrap();
+        let owned = ktav::render::render(&to_value(&item).unwrap()).unwrap();
+        for doc in [direct, owned] {
+            assert!(doc.starts_with("z:"));
+            assert!(doc.contains("\na: ["));
+            assert_eq!(from_str::<Ordered>(&doc).unwrap(), item);
+        }
+        in_contexts(item);
+    }
+    reject::<Vec<(String, bool)>>("[[ok, true], [bad, false, extra]]");
+    reject::<Vec<Ordered>>("[{z: ok, a: [one]}, {a: [missing]}]");
+}

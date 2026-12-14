@@ -901,34 +901,57 @@ fn render_compound_body(v: &Value) -> Result<String, EditError> {
     })
 }
 
-/// Переотступить pretty-рендер под строку цели. Строки ВНУТРИ
-/// verbatim-блоков рендера (между строкой с хвостовым `((` и строкой
-/// `))`) не переотступаются — их содержимое дословно. Эвристика
-/// контекстно-зависима, но любой промах ловится обязательной
-/// семантической верификацией (fail closed), тишина невозможна.
+/// Меняем только структурный отступ pretty-рендера, не данные verbatim.
 fn reindent(doc: &str, indent: &str, eol: &str) -> String {
+    use crate::parser::inline::find_unescaped_colon_inline;
+    enum Mode {
+        Normal,
+        Stripped,
+        Verbatim,
+    }
+    let mut mode = Mode::Normal;
+    let mut containers = Vec::new();
     let mut out = String::with_capacity(doc.len());
-    let mut in_verbatim = false;
     for (i, line) in doc.lines().enumerate() {
-        let verbatim_open = line.ends_with("((");
-        let verbatim_close = is_verbatim_closer(line);
         if i > 0 {
             out.push_str(eol);
-            let skip_prefix = (in_verbatim && !verbatim_close) || line.is_empty();
-            if !skip_prefix {
-                out.push_str(indent);
+        }
+        let text = line.trim_start_matches(' ');
+        match mode {
+            Mode::Verbatim if !is_verbatim_closer(line) => {
+                out.push_str(line);
+                continue;
+            }
+            Mode::Verbatim => mode = Mode::Normal,
+            Mode::Stripped => {
+                if text == ")" {
+                    mode = Mode::Normal;
+                }
+            }
+            Mode::Normal if matches!(text, "}" | "]") => {
+                containers.pop();
+            }
+            Mode::Normal => {
+                // В массиве `key: ((` — обычная строка, в объекте — пара.
+                let body = if containers.last() == Some(&"{") {
+                    find_unescaped_colon_inline(text)
+                        .and_then(|i| text[i..].strip_prefix(": "))
+                        .unwrap_or("")
+                } else {
+                    text
+                };
+                match body {
+                    "{" | "[" => containers.push(body),
+                    "(" => mode = Mode::Stripped,
+                    "((" => mode = Mode::Verbatim,
+                    _ => {}
+                }
             }
         }
-        if !in_verbatim || verbatim_close {
-            out.push_str(line.strip_prefix("    ").unwrap_or(line));
-        } else {
-            out.push_str(line);
+        if i > 0 && !line.is_empty() {
+            out.push_str(indent);
         }
-        if verbatim_open {
-            in_verbatim = true;
-        } else if verbatim_close {
-            in_verbatim = false;
-        }
+        out.push_str(line.strip_prefix("    ").unwrap_or(line));
     }
     out
 }
