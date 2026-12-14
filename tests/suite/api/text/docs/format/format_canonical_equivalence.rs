@@ -58,10 +58,21 @@ fn collect_ktav_files(root: &Path, out: &mut Vec<PathBuf>) {
 /// ASCII/§3.3 whitespace-ish leading spaces/tabs) with `##`. Good
 /// enough for the corpus: fixtures use plain ASCII indentation.
 fn is_trivia_free(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     text.lines().all(|line| {
         let trimmed = line.trim();
         !trimmed.is_empty() && !trimmed.starts_with("##")
     })
+}
+
+#[test]
+fn bom_does_not_hide_a_leading_comment() {
+    let text = "\u{feff}## keep\n[]\n";
+    assert!(!is_trivia_free(text));
+    assert!(is_trivia_free("\u{feff}[]\n"));
+    assert_eq!(ktav::format_str(text).unwrap(), "## keep\n[]\n");
+    let value = ktav::parse(text).unwrap();
+    assert_eq!(ktav::emit_canonical(&value).unwrap(), "[]\n");
 }
 
 #[test]
