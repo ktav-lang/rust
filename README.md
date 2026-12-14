@@ -887,6 +887,8 @@ ktav-fmt -                   read one document from stdin
 not already formatted, so it drops straight into CI next to
 `cargo fmt --check`.
 
+In-place formatting replaces a changed file with a synced file in the same directory. It checks the original bytes and metadata again before replacement, but does not lock out concurrent writers. Avoid simultaneous saves. Symlinks are not replaced. On Unix the formatter preserves mode bits and refuses hard links, set-ID files and changes of owner or group. On Windows other hard links keep the old content. ACLs, extended attributes and alternate streams are not guaranteed to survive. Use `--stdout` if you need to manage those yourself.
+
 ## Source editing (unreleased)
 
 This API is under development and is **not included in the published 0.8.1 crate**.

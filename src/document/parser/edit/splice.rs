@@ -956,15 +956,12 @@ fn reindent(doc: &str, indent: &str, eol: &str) -> String {
     out
 }
 
-/// Отступ строки, содержащей офсет `pos` (ведущие ' '/'\t' строки).
+/// BOM не входит в отступ первой физической строки.
 fn line_indent(text: &str, pos: usize) -> String {
-    let start = text[..pos].rfind(['\n', '\r']).map(|i| i + 1).unwrap_or(0);
-    let bytes = text.as_bytes();
-    let mut end = start;
-    while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
-        end += 1;
-    }
-    text[start..end].to_string()
+    let start = ops::line_start(text, pos).max(crate::parser::leading_bom_len(text));
+    let rest = &text[start..];
+    let body = rest.trim_start_matches(crate::whitespace::is_inline_whitespace);
+    rest[..rest.len() - body.len()].to_owned()
 }
 
 /// EOL-стиль документа, определённый по первому терминатору строки

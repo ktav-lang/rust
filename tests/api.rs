@@ -48,3 +48,17 @@ fn edge_vectors_require_all_fields_and_exact_counts() {
 fn edges() -> Option<Edges> {
     regressions::load("edges")
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormatEdit {
+    comments: [[String; 2]; 5],
+    indent: [[String; 3]; 4],
+    bad_escape: [[String; 2]; 3],
+    #[cfg_attr(not(feature = "cabi"), allow(dead_code))]
+    duplicates: [String; 3],
+}
+
+fn format_edit() -> Option<FormatEdit> {
+    regressions::load("format_edit")
+}

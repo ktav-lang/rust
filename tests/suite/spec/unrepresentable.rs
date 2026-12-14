@@ -174,6 +174,7 @@ fn parseable_unrepresentable_fixtures_reject_canonical_emit() {
 
         // ...but every writer surface must reject it.
         for (surface, err) in [
+            ("format_str", ktav::format_str(&text).err()),
             ("emit_canonical", ktav::render::emit_canonical(&value).err()),
             ("render", Some(ktav::render::render(&value).unwrap_err())),
             (

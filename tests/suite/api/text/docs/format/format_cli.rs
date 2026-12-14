@@ -59,6 +59,34 @@ fn replacement_preserves_mode_and_refuses_links() {
     fs::remove_file(path).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_replaces_only_the_requested_hard_link() {
+    let original = "a: {b: 1}\n";
+    let path = write_temp("hardlink.ktav", original);
+    let other = path.with_extension("alias");
+    fs::hard_link(&path, &other).unwrap();
+    let out = Command::new(bin()).arg(&path).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(&other).unwrap(), original);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a: {\n    b: 1\n}\n");
+    fs::remove_file(other).unwrap();
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn set_id_input_is_not_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let original = "a: {b: 1}\n";
+    let path = write_temp("setid.ktav", original);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o4600)).unwrap();
+    let out = Command::new(bin()).arg(&path).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn formats_in_place() {
     let path = write_temp(

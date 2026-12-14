@@ -305,6 +305,47 @@ fn root_closer_accepts_all_spec_whitespace() {
 }
 
 #[test]
+fn empty_block_inherits_indent_after_bom() {
+    let Some(cases) = crate::format_edit() else {
+        return;
+    };
+    for [src, path, expected] in cases.indent {
+        assert_eq!(
+            insert_value(&src, &path, &Value::Bool(true)).unwrap(),
+            expected
+        );
+        assert_eq!(
+            insert_value_segments(&src, &["cfg", "k"], &Value::Bool(true)).unwrap(),
+            expected
+        );
+        #[cfg(feature = "cabi")]
+        assert_eq!(
+            ktav::cabi::insert_value(src.as_bytes(), path.as_bytes(), b"true").unwrap(),
+            expected.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn sibling_indent_survives_a_full_edit_sequence() {
+    let Some(cases) = edit_cases() else { return };
+    for ws in cases.closers {
+        for eol in ["\n", "\r", "\r\n"] {
+            let src = format!("\u{feff}cfg: {{{eol}\t{ws}a: 1{eol}\t{ws}## keep{eol}}}");
+            let inserted = insert_value(&src, "cfg.k", &Value::Bool(true)).unwrap();
+            assert_eq!(
+                inserted,
+                format!("{}\t{ws}k: true{eol}}}", src.strip_suffix('}').unwrap())
+            );
+            let renamed = rename_key_segments(&inserted, &["cfg", "k"], "雪").unwrap();
+            let edited = edit_value(&renamed, "cfg.雪", &Value::Integer("2".into())).unwrap();
+            assert_eq!(edited, inserted.replace("k: true", "雪: 2"));
+            removal(&edited, "cfg.雪", &["cfg", "雪"], &src);
+        }
+    }
+}
+
+#[test]
 fn leading_bom_in_first_key_is_data() {
     let Some(cases) = edit_cases() else { return };
     for [src, key, expected] in &cases.insert_true {

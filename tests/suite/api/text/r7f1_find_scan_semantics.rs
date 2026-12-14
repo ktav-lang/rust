@@ -342,6 +342,16 @@ fn crossed_closer_nested_rejected() {
 // --- BadEscapeSequence precedence (§ 6.13 / rules 6–9 preamble) --------------
 
 #[test]
+fn shared_escape_offsets_after_multibyte_and_cr() {
+    let Some(cases) = crate::format_edit() else {
+        return;
+    };
+    for [source, escape] in cases.bad_escape {
+        expect_bad_escape_span(&source, &escape, 0);
+    }
+}
+
+#[test]
 fn bad_escape_precedence_via_nested_find() {
     expect_err("[{a: \\q, \"b}c\": 2}]", &Want::BadEscape("\\q"));
     // Bad escape AND crossed closer: the escape is reported first.

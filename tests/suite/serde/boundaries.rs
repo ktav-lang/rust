@@ -186,6 +186,19 @@ fn nested_fixed_sequences_reject_short_and_long_rows() {
 }
 
 #[test]
+fn fixed_rows_inside_maps_preserve_the_following_field() {
+    type Rows = BTreeMap<String, Vec<[u8; 2]>>;
+    let rows = Rows::from([
+        ("雪".into(), vec![[1, 2], [0, 255]]),
+        ("tail".into(), vec![]),
+    ]);
+    document(&(rows, true));
+    for bad in ["[1]", "[1,2,3]", "[1,null]", "[1,-1]"] {
+        reject::<(Rows, bool)>(&format!("[{{雪: [[1,2], {bad}], tail: []}}, true]"));
+    }
+}
+
+#[test]
 fn fixed_sequences_reject_extra_items() {
     reject::<Pair>("[1, true, false]");
     reject::<[u8; 0]>("[1]");
