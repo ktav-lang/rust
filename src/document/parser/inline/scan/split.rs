@@ -548,6 +548,7 @@ pub(crate) fn scan_inline_closer_with_bounds(
     span: Span,
     bounds_out: &mut Vec<(usize, usize)>,
 ) -> InlineCloserScan {
+    bounds_out.clear();
     let bytes = input.as_bytes();
     let object = open == b'{';
     if bytes.is_empty() || bytes[0] != open {
@@ -631,6 +632,30 @@ fn run_scan<C: ScanCfg>(
 #[cfg(test)]
 mod boundary_tests {
     use super::*;
+
+    #[test]
+    fn reused_bounds_belong_only_to_the_current_body() {
+        let mut pairs = Vec::new();
+        for invalid in ["", "{}", "[[1]", "[[1]}", r#"[[1], {"a": 2]"#] {
+            for src in ["[[1]]", r#"[{"k":2}]"#] {
+                let result =
+                    scan_inline_closer_with_bounds(src, b'[', b']', 1, Span::EMPTY, &mut pairs);
+                assert!(matches!(result, InlineCloserScan::Found(i) if i == src.len()-1));
+                assert_eq!(pairs, [(1, src.len() - 2)]);
+            }
+            let result =
+                scan_inline_closer_with_bounds(invalid, b'[', b']', 1, Span::EMPTY, &mut pairs);
+            assert!(matches!(result, InlineCloserScan::NotFound));
+            assert!(pairs.is_empty());
+        }
+        let src = r"[[1], \t]";
+        let result =
+            scan_inline_closer_with_bounds(src, b'[', b']', 1, Span::new(0, 9), &mut pairs);
+        assert!(
+            matches!(result, InlineCloserScan::BadEscape(Error::Structured(ErrorKind::BadEscapeSequence {line:1,span,..})) if span.start == 6 && span.end == 8)
+        );
+        assert!(pairs.is_empty());
+    }
 
     #[test]
     fn memo_and_live_scan_split_the_same_physical_pairs() {

@@ -105,12 +105,7 @@ pub(super) fn apply<S: AsRef<str>>(
 /// (guarantee impossible_block_encoding_keeps_valid_inline_form).
 fn block_encodable(v: &Value) -> bool {
     match v {
-        Value::String(s) => {
-            !s.contains('\r')
-                && !s
-                    .lines()
-                    .any(|l| l.trim_matches(|c: char| c == ' ' || c == '\t') == "))")
-        }
+        Value::String(s) => !s.contains('\r') && !s.lines().any(super::is_verbatim_closer),
         Value::Object(o) => o.values().all(block_encodable),
         Value::Array(a) => a.iter().all(block_encodable),
         _ => true,

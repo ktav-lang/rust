@@ -16,7 +16,7 @@ Expansion is deterministic: a multiline replacement, growth beyond `max(100, ori
 
 #### 8. Exact Integer replacement
 
-The source Integer domain is signed 64-bit. This value exceeds JavaScript's safe-Number range but fits i64; use an exact host representation, not a rounded floating-point value. A typed Integer outside i64 cannot be preserved as an Integer in source and is refused instead of truncated. Use a String when a large identifier is text. Float identity distinguishes negative and positive zero; Object no-op equality ignores key order, while Array order remains significant.
+The source Integer domain is signed 64-bit. This value exceeds JavaScript's safe-Number range but fits i64; use an exact host representation, not a rounded floating-point value. A typed Integer outside i64 cannot be preserved as an Integer in source and is refused instead of truncated. Use a String when a large identifier is text. Float identity distinguishes negative and positive zero. A replacement is a no-op only if Object key order and Array element order also match at every level.
 
 ```rust
 let updated = edit_value("n: 1\n", "n", &Value::Integer("9007199254740993".into()))?;
@@ -44,7 +44,7 @@ let updated = edit_value(source, "port", &Value::Integer("9090".into()))?;
 
 #### 8. Точная замена Integer
 
-Домен Integer в исходнике — знаковый 64-битный. Это значение больше безопасного диапазона JavaScript Number, но помещается в i64; используйте точное host-представление, а не округлённое число с плавающей точкой. Типизированный Integer вне i64 невозможно сохранить в исходнике как Integer: правка отказывает, не обрезая значение. Для текстового большого идентификатора используйте String. Float различает отрицательный и положительный нуль; no-op для Object не зависит от порядка ключей, порядок Array значим.
+Домен Integer в исходнике — знаковый 64-битный. Это значение больше безопасного диапазона JavaScript Number, но помещается в i64; используйте точное host-представление, а не округлённое число с плавающей точкой. Типизированный Integer вне i64 невозможно сохранить в исходнике как Integer: правка отказывает, не обрезая значение. Для текстового большого идентификатора используйте String. Float различает отрицательный и положительный нуль; замена считается no-op только при совпадении порядка ключей Object и элементов Array на всех уровнях.
 
 ```rust
 let updated = edit_value("n: 1\n", "n", &Value::Integer("9007199254740993".into()))?;
@@ -72,7 +72,7 @@ let updated = edit_value(source, "port", &Value::Integer("9090".into()))?;
 
 #### 8. 精确替换 Integer
 
-源文本的 Integer 域是有符号 64 位。此值超过 JavaScript Number 的安全整数范围，但仍在 i64 内；应使用精确的宿主表示，而非已舍入的浮点值。超出 i64 的类型化 Integer 无法在源码中保持 Integer 身份，因此会被拒绝而不是截断。大型文本标识符应使用 String。Float 区分负零和正零；Object 的 no-op 相等忽略键顺序，而 Array 顺序仍然重要。
+源文本的 Integer 域是有符号 64 位。此值超过 JavaScript Number 的安全整数范围，但仍在 i64 内；应使用精确的宿主表示，而非已舍入的浮点值。超出 i64 的类型化 Integer 无法在源码中保持 Integer 身份，因此会被拒绝而不是截断。大型文本标识符应使用 String。Float 区分负零和正零；只有各层 Object 的键顺序和 Array 的元素顺序也一致时，替换才是空操作。
 
 ```rust
 let updated = edit_value("n: 1\n", "n", &Value::Integer("9007199254740993".into()))?;

@@ -979,8 +979,15 @@ fn check_wire_depth(lib: &libloading::Library) {
     for (depth, leaf) in [(130, "1"), (130, "-1.5"), (131, "true")] {
         let src = format!("{}{leaf}\n{}", "[\n".repeat(depth), "]\n".repeat(depth));
         assert!(ktav::parse(&src).is_ok());
-        for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
+        for (name, direct) in [
+            (b"ktav_loads".as_slice(), ktav::cabi::loads(src.as_bytes())),
+            (
+                b"ktav_loads_strict".as_slice(),
+                ktav::cabi::loads_strict(src.as_bytes()),
+            ),
+        ] {
             let (rc, out, err) = call(lib, name, src.as_bytes());
+            assert_eq!(direct.unwrap_err(), err);
             assert_eq!(rc, 1);
             assert!(out.is_empty());
             assert!(err.contains("nesting limit exceeded"), "{err}");
