@@ -29,6 +29,8 @@ ktav-fmt -                   read one document from stdin
 not already formatted, so it drops straight into CI next to
 `cargo fmt --check`.
 
+In-place formatting replaces a changed file with a synced file in the same directory. It checks the original bytes and metadata again before replacement, but does not lock out concurrent writers. Avoid simultaneous saves. Symlinks are not replaced. On Unix the formatter preserves mode bits and refuses hard links, set-ID files and changes of owner or group. On Windows other hard links keep the old content. ACLs, extended attributes and alternate streams are not guaranteed to survive. Use `--stdout` if you need to manage those yourself.
+
 >>>>> lang=ru
 Порядок ключей не меняется никогда. У канонической формы нет правила
 сортировки (§ 5.9), а перестановка ключей ухудшила бы диффы на ревью,
@@ -61,6 +63,8 @@ ktav-fmt -                   read one document from stdin
 не отформатирован, — так что он встаёт в CI прямо рядом с
 `cargo fmt --check`.
 
+При форматировании на месте изменённый файл заменяется синхронизированным файлом из того же каталога. Перед заменой форматтер повторно сверяет исходные байты и метаданные, но не блокирует другие процессы. Избегайте одновременного сохранения. Символические ссылки не заменяются. На Unix форматтер сохраняет биты режима, отклоняет жёсткие ссылки и файлы с set-ID, не допускает смены владельца или группы. На Windows другие жёсткие ссылки сохраняют старое содержимое. Сохранение ACL, расширенных атрибутов и альтернативных потоков не гарантируется. Для самостоятельного управления ими используйте `--stdout`.
+
 >>>>> lang=zh
 键序永不改变。规范形式没有排序规则(§ 5.9),而重排键只会让评审差异
 更糟,而非更好 —— 这是写法规范化工具,不是重构工具。
@@ -87,4 +91,6 @@ ktav-fmt -                   read one document from stdin
 
 `--check` 不写入任何内容,只打印每个尚未格式化的文件路径,因此可以
 直接放进 CI,紧挨着 `cargo fmt --check`。
+
+原地格式化时，只有内容变化才会用同目录中已同步的文件替换原文件。替换前会再次核对原始字节和元数据，但不会锁定其他写入者，请避免同时保存。不会替换符号链接。Unix 保留权限位，拒绝硬链接、带 set-ID 的文件以及所有者或组的变更。在 Windows 上，其他硬链接保留原内容。不保证保留 ACL、扩展属性和备用数据流。如需自行管理，请使用 `--stdout`。
 

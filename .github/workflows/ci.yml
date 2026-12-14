@@ -25,6 +25,14 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
+      - name: Generate README for review
+        run: node scripts/build-docs.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-readme
+          path: README*.md
+          if-no-files-found: error
+
       - name: Generated docs are byte-identical to their source units
         run: node scripts/build-docs.mjs --check
 
