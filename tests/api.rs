@@ -14,3 +14,37 @@ mod value;
 
 #[path = "fixtures/regressions.rs"]
 mod regressions;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edges {
+    hash_keys: [[String; 3]; 5],
+    insert: [[String; 3]; 2],
+    text: String,
+    trivia: [(String, bool); 5],
+    #[cfg_attr(not(feature = "cabi"), allow(dead_code))]
+    wire_errors: [String; 5],
+    quoted: [[String; 2]; 3],
+}
+
+#[test]
+fn edge_vectors_require_all_fields_and_exact_counts() {
+    let Some(mut data) = regressions::load::<serde_json::Value>("edges") else {
+        return;
+    };
+    for key in ["hash_keys", "insert", "trivia", "quoted", "wire_errors"] {
+        let original = data[key].take();
+        data[key] = serde_json::json!([]);
+        assert!(
+            serde_json::from_value::<Edges>(data.clone()).is_err(),
+            "{key}"
+        );
+        data[key] = original;
+    }
+    data.as_object_mut().unwrap().remove("text");
+    assert!(serde_json::from_value::<Edges>(data).is_err());
+}
+
+fn edges() -> Option<Edges> {
+    regressions::load("edges")
+}

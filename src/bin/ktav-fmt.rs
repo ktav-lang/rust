@@ -13,10 +13,19 @@
 //! ktav-fmt -                 read one document from stdin, write to stdout
 //! ```
 
+#[path = "ktav-fmt/replace.rs"]
+mod replace;
+
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+macro_rules! diagnostic {
+    ($($args:tt)*) => {{
+        let _ = writeln!(io::stderr().lock(), $($args)*);
+    }};
+}
 
 enum Mode {
     InPlace,
@@ -48,7 +57,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             Some(other) if other.starts_with('-') && other.len() > 1 => {
-                eprintln!("ktav-fmt: unrecognized flag '{other}'");
+                diagnostic!("ktav-fmt: unrecognized flag '{other}'");
                 print_usage();
                 return ExitCode::FAILURE;
             }
@@ -57,12 +66,12 @@ fn main() -> ExitCode {
     }
 
     if saw_flag_conflict {
-        eprintln!("ktav-fmt: --check and --stdout are mutually exclusive");
+        diagnostic!("ktav-fmt: --check and --stdout are mutually exclusive");
         return ExitCode::FAILURE;
     }
 
     if paths.is_empty() {
-        eprintln!("ktav-fmt: no input files (pass a path, or '-' for stdin)");
+        diagnostic!("ktav-fmt: no input files (pass a path, or '-' for stdin)");
         print_usage();
         return ExitCode::FAILURE;
     }
@@ -78,7 +87,7 @@ fn main() -> ExitCode {
             match io::stdin().read_to_string(&mut buf) {
                 Ok(_) => buf,
                 Err(e) => {
-                    eprintln!("ktav-fmt: reading stdin: {e}");
+                    diagnostic!("ktav-fmt: reading stdin: {e}");
                     had_error = true;
                     continue;
                 }
@@ -87,7 +96,7 @@ fn main() -> ExitCode {
             match fs::read_to_string(path) {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("ktav-fmt: {}: {e}", path.display());
+                    diagnostic!("ktav-fmt: {}: {e}", path.display());
                     had_error = true;
                     continue;
                 }
@@ -97,7 +106,7 @@ fn main() -> ExitCode {
         let formatted = match ktav::format_str(&original) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("ktav-fmt: {}: {e}", path.display());
+                diagnostic!("ktav-fmt: {}: {e}", path.display());
                 had_error = true;
                 continue;
             }
@@ -107,7 +116,7 @@ fn main() -> ExitCode {
             Mode::Check => {
                 if formatted != original {
                     if let Err(e) = write_path(path) {
-                        eprintln!("ktav-fmt: writing stdout: {e}");
+                        diagnostic!("ktav-fmt: writing stdout: {e}");
                         return ExitCode::FAILURE;
                     }
                     found_unformatted = true;
@@ -115,19 +124,19 @@ fn main() -> ExitCode {
             }
             Mode::Stdout => {
                 if let Err(e) = io::stdout().write_all(formatted.as_bytes()) {
-                    eprintln!("ktav-fmt: writing stdout: {e}");
+                    diagnostic!("ktav-fmt: writing stdout: {e}");
                     had_error = true;
                 }
             }
             Mode::InPlace => {
                 if is_stdin {
                     if let Err(e) = io::stdout().write_all(formatted.as_bytes()) {
-                        eprintln!("ktav-fmt: writing stdout: {e}");
+                        diagnostic!("ktav-fmt: writing stdout: {e}");
                         had_error = true;
                     }
                 } else if formatted != original {
-                    if let Err(e) = fs::write(path, &formatted) {
-                        eprintln!("ktav-fmt: {}: {e}", path.display());
+                    if let Err(e) = replace::save(path, &formatted) {
+                        diagnostic!("ktav-fmt: {}: {e}", path.display());
                         had_error = true;
                     }
                 }
@@ -155,11 +164,16 @@ fn write_path(path: &Path) -> io::Result<()> {
 }
 
 fn print_usage() {
-    eprintln!("Usage: ktav-fmt [--check | --stdout] <file>...");
-    eprintln!("       ktav-fmt -                        (read stdin, write stdout)");
-    eprintln!();
-    eprintln!("  --check   exit non-zero if any input is not already formatted;");
-    eprintln!("            nothing is written — unformatted paths are printed");
-    eprintln!("  --stdout  print the formatted result instead of writing in place");
-    eprintln!("  -h, --help  show this message");
+    diagnostic!("Usage: ktav-fmt [--check | --stdout] <file>...");
+    diagnostic!("       ktav-fmt -                        (read stdin, write stdout)");
+    diagnostic!();
+    diagnostic!("  --check   exit non-zero if any input is not already formatted;");
+    diagnostic!("            nothing is written — unformatted paths are printed");
+    diagnostic!("  --stdout  print the formatted result instead of writing in place");
+    diagnostic!("  In-place formatting replaces the named file; symlinks are refused.");
+    diagnostic!(
+        "  Unix: hard links are refused. Other systems: other names keep the old contents."
+    );
+    diagnostic!("  Use --stdout to manage ACLs or extended metadata yourself.");
+    diagnostic!("  -h, --help  show this message");
 }

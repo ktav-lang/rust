@@ -32,6 +32,33 @@ fn write_temp(name: &str, contents: &str) -> std::path::PathBuf {
     path
 }
 
+#[cfg(unix)]
+#[test]
+fn replacement_preserves_mode_and_refuses_links() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    let src = "a: {b: 1}\n";
+    let path = write_temp("mode.ktav", src);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let link = path.with_extension("link");
+    symlink(&path, &link).unwrap();
+    let run = |p: &std::path::Path| Command::new(bin()).arg(p).output().unwrap().status.code();
+    assert_eq!(run(&link), Some(1));
+    assert!(link.is_symlink());
+    fs::remove_file(&link).unwrap();
+    fs::hard_link(&path, &link).unwrap();
+    assert_eq!(run(&path), Some(1));
+    assert_eq!(fs::read_to_string(&link).unwrap(), src);
+    assert_eq!(fs::metadata(&path).unwrap().nlink(), 2);
+    fs::remove_file(link).unwrap();
+    assert_eq!(run(&path), Some(0));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a: {\n    b: 1\n}\n");
+    let meta = fs::metadata(&path).unwrap();
+    assert_eq!(meta.mode() & 0o777, 0o640);
+    assert_eq!(run(&path), Some(0));
+    assert_eq!(fs::metadata(&path).unwrap().ino(), meta.ino());
+    fs::remove_file(path).unwrap();
+}
+
 #[test]
 fn formats_in_place() {
     let path = write_temp(
@@ -258,6 +285,37 @@ fn non_utf8_path_is_reported_byte_for_byte() {
     assert_eq!(out.stdout, [path.as_os_str().as_bytes(), b"\n"].concat());
     assert!(Command::new(bin()).arg(&path).status().unwrap().success());
     assert_eq!(fs::read_to_string(&path).unwrap(), "a: {\n    b: 1\n}\n");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn unwritable_diagnostics_do_not_change_exit_codes() {
+    let path = write_temp("stderr", "a: 1\na: 2\n");
+    let missing = path.with_extension("missing");
+    for (arg, code) in [
+        (std::ffi::OsStr::new("--help"), 0),
+        (std::ffi::OsStr::new("--unknown"), 1),
+        (path.as_os_str(), 1),
+        (missing.as_os_str(), 1),
+    ] {
+        let status = Command::new(bin())
+            .arg(arg)
+            .stderr(fs::File::open(&path).unwrap())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code));
+    }
+    let mut child = Command::new(bin())
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    drop(child.stderr.take());
+    child.stdin.take().unwrap().write_all(b"a: 1\n").unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
     fs::remove_file(path).unwrap();
 }
 

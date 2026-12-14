@@ -279,6 +279,28 @@ fn inline_root_stream_and_orphan() {
 }
 
 #[test]
+fn quoted_separators_and_escaped_commas_survive_nested_scans() {
+    let Some(cases) = crate::edges() else { return };
+    for [source, key] in cases.quoted {
+        let expected = ktav::parse("\"a,b\": [x\\,y, z]\nkeep: true").unwrap();
+        let actual = ktav::parse_strict(&source).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual.as_object().unwrap()[key.as_str()],
+            ktav::Value::Array(vec![
+                ktav::Value::String("x,y".into()),
+                ktav::Value::String("z".into())
+            ])
+        );
+        collect(&source).unwrap();
+        assert_eq!(
+            ktav::parse(&ktav::format_str(&source).unwrap()).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn depth_limit_counts_containers_not_scalar_leaves() {
     for shape in ["object", "array", "mixed"] {
         for depth in [0, 1, 2, 127, 128, 129] {

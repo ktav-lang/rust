@@ -59,10 +59,42 @@ fn collect_ktav_files(root: &Path, out: &mut Vec<PathBuf>) {
 /// enough for the corpus: fixtures use plain ASCII indentation.
 fn is_trivia_free(text: &str) -> bool {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    text.lines().all(|line| {
-        let trimmed = line.trim();
-        !trimmed.is_empty() && !trimmed.starts_with("##")
-    })
+    text.replace("\r\n", "\n")
+        .split_terminator(['\r', '\n'])
+        .all(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty() && !trimmed.starts_with("##")
+        })
+}
+
+#[test]
+fn physical_lines_distinguish_cr_and_crlf() {
+    let Some(cases) = crate::edges() else { return };
+    for (source, trivia) in cases.trivia {
+        for bom in ["", "\u{feff}"] {
+            let doc = format!("{bom}{source}");
+            assert_eq!(is_trivia_free(&doc), !trivia, "{doc:?}");
+            let formatted = ktav::format_str(&doc).unwrap();
+            let canonical = ktav::emit_canonical(&ktav::parse(&doc).unwrap()).unwrap();
+            assert_eq!(formatted != canonical, trivia, "{doc:?}");
+        }
+    }
+}
+
+#[test]
+fn multiline_hash_and_blank_lines_are_data() {
+    for eol in ["\r", "\r\n", "\n"] {
+        for (open, close) in [("(", ")"), ("((", "))")] {
+            let src = format!("k: {open}{eol}## data{eol}{eol}end{eol}{close}");
+            let formatted = ktav::format_str(&src).unwrap();
+            let value = ktav::parse(&formatted).unwrap();
+            assert_eq!(
+                value.as_object().unwrap()["k"],
+                ktav::Value::String("## data\n\nend".into())
+            );
+            assert_eq!(formatted, ktav::emit_canonical(&value).unwrap());
+        }
+    }
 }
 
 #[test]

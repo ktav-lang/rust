@@ -173,6 +173,20 @@ fn fixed_sequences_consume_only_their_own_closer() {
         assert!(from_str::<(u8, u8)>(src).is_err());
         assert!(from_value::<(u8, u8)>(parse(src).unwrap()).is_err());
     }
+}
+
+#[test]
+fn nested_fixed_sequences_reject_short_and_long_rows() {
+    type Rows = Vec<(String, [u8; 2])>;
+    let valid: Rows = vec![("雪".into(), [0, 255]), ("##".into(), [1, 2])];
+    document(&valid);
+    for invalid in ["[]", "[0]", "[0, 1, 2]", "[0, 256]"] {
+        reject::<Rows>(&format!("[[ok, [0, 1]], [bad, {invalid}], [tail, [2, 3]]]"));
+    }
+}
+
+#[test]
+fn fixed_sequences_reject_extra_items() {
     reject::<Pair>("[1, true, false]");
     reject::<[u8; 0]>("[1]");
 }
@@ -412,6 +426,8 @@ impl<'de, const ANY: bool> Deserialize<'de> for OneEntry<ANY> {
 fn fixed_maps_consume_only_their_own_closer() {
     fn check<const ANY: bool>() {
         type Batch<const MODE: bool> = (OneEntry<MODE>, OneEntry<MODE>, bool);
+        reject::<OneEntry<ANY>>("{}");
+        reject::<OneEntry<ANY>>("{a: 1, b: 2}");
         let Some(cases) = typed_cases() else { return };
         let src = cases.maps.as_str();
         let expected: Batch<ANY> = (OneEntry("a".into(), 1), OneEntry("b".into(), 2), true);
@@ -431,8 +447,6 @@ fn fixed_maps_consume_only_their_own_closer() {
                 );
             }
         }
-        reject::<OneEntry<ANY>>("{}");
-        reject::<OneEntry<ANY>>("{a: 1, b: 2}");
     }
     check::<false>();
     check::<true>();

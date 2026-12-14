@@ -714,6 +714,40 @@ mod boundary_tests {
     }
 
     #[test]
+    fn backslash_parity_before_comma_agrees_with_memo() {
+        for quote in ['"', '\'', '`'] {
+            for count in 0..=6 {
+                let slashes = "\\".repeat(count);
+                let left = format!("{quote}雪,k{quote}: x{slashes}");
+                let src = format!("{{{left},b: y,keep: [1,2]}}");
+                let mut pairs = Vec::new();
+                assert!(
+                    matches!(scan_inline_closer_with_bounds(&src, b'{', b'}', 1, Span::EMPTY, &mut pairs), InlineCloserScan::Found(i) if i == src.len()-1)
+                );
+                for bounds in [
+                    InlineBounds::over(&src, &pairs),
+                    InlineBounds::for_input(&src),
+                ] {
+                    let parts = split_top_level(
+                        &src[1..src.len() - 1],
+                        1,
+                        Span::EMPTY,
+                        InlineBody::Object,
+                        bounds,
+                        true,
+                    )
+                    .unwrap();
+                    if count % 2 == 0 {
+                        assert_eq!(parts, [left.as_str(), "b: y", "keep: [1,2]"]);
+                    } else {
+                        assert_eq!(parts, [format!("{left},b: y"), "keep: [1,2]".into()]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unclosed_or_crossed_children_do_not_hide_the_next_comma() {
         for input in [
             "a: [1,b: 2",
