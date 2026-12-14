@@ -320,16 +320,37 @@ fn measure_all() -> (Vec<Row>, Vec<Row>, Vec<AllocRow>) {
     (merged, raw, alloc)
 }
 
+impl Row {
+    fn usage_ratios(&self) -> (f64, f64) {
+        (
+            self.used as f64 / self.reserved_policy as f64,
+            self.used as f64 / self.reserved_init as f64,
+        )
+    }
+}
+
+#[test]
+fn requested_and_allocated_ratios_use_distinct_denominators() {
+    let row = measure_arena("small", "x: 1", false);
+    assert!(row.reserved_init > row.reserved_policy);
+    let (requested, allocated) = row.usage_ratios();
+    assert!(requested > allocated && allocated > 0.0);
+    assert!((requested * row.reserved_policy as f64 - row.used as f64).abs() < 1e-9);
+    assert!((allocated * row.reserved_init as f64 - row.used as f64).abs() < 1e-9);
+}
+
 fn print_table_1(title: &str, rows: &[Row]) {
     // policy = (N/4)*24 + 4096; reserved_init is bumpalo's page-rounded request.
     println!("{title}");
     println!(
-        "{:<20} {:>8} {:>13} {:>12} {:>8} {:>8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>12} {:>11}",
+        "{:<20} {:>8} {:>12} {:>13} {:>12} {:>14} {:>18} {:>8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>12} {:>11}",
         "name",
         "N bytes",
+        "requested",
         "reserved_init",
         "used",
-        "used/res",
+        "used/requested",
+        "used/reserved_init",
         "events",
         "ev_len_b",
         "ev_cap_b",
@@ -340,7 +361,7 @@ fn print_table_1(title: &str, rows: &[Row]) {
         "grew_chunks"
     );
     for r in rows {
-        let ratio = r.used as f64 / r.reserved_policy as f64;
+        let (requested_ratio, initial_ratio) = r.usage_ratios();
         // other_b on the merged window includes the abandoned raw stream
         // plus merge.rs's per-compound item buffers/key tables; on the raw
         // window it's non-event spill only.
@@ -361,12 +382,14 @@ fn print_table_1(title: &str, rows: &[Row]) {
             _ => ("-".into(), "-".into(), "-".into(), "-".into()),
         };
         println!(
-            "{:<20} {:>8} {:>13} {:>12} {:>8.2} {:>8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>12} {:>11}",
+            "{:<20} {:>8} {:>12} {:>13} {:>12} {:>14.2} {:>18.2} {:>8} {:>9} {:>9} {:>9} {:>9} {:>7} {:>12} {:>11}",
             r.name,
             r.doc_len,
+            r.reserved_policy,
             r.reserved_init,
             r.used,
-            ratio,
+            requested_ratio,
+            initial_ratio,
             r.events
                 .map(|e| e.to_string())
                 .unwrap_or_else(|| "-".into()),

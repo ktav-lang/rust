@@ -1,157 +1,4 @@
-use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{self, Read, Write};
-use std::path::Path;
-
-pub(super) fn save(
-    path: &Path,
-    meta: &Metadata,
-    original: &str,
-    formatted: &str,
-) -> io::Result<()> {
-    replace(
-        path,
-        meta,
-        original.as_bytes(),
-        |file| file.write_all(formatted.as_bytes()),
-        finish,
-        |a, b| fs::rename(a, b),
-    )
-}
-
-fn conflict() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "input changed during formatting; refusing to overwrite",
-    )
-}
-
-fn check_metadata(before: &Metadata, now: &Metadata) -> io::Result<()> {
-    if !now.is_file()
-        || before.len() != now.len()
-        || before.permissions() != now.permissions()
-        || before.modified()? != now.modified()?
-    {
-        return Err(conflict());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if (
-            before.dev(),
-            before.ino(),
-            before.uid(),
-            before.gid(),
-            before.nlink(),
-        ) != (now.dev(), now.ino(), now.uid(), now.gid(), now.nlink())
-        {
-            return Err(conflict());
-        }
-    }
-    #[cfg(windows)]
-    if before.created()? != now.created()? {
-        return Err(conflict());
-    }
-    Ok(())
-}
-
-// Проверка перед rename сокращает окно гонки, но не заменяет блокировку.
-fn check_source(path: &Path, before: &Metadata, original: &[u8]) -> io::Result<()> {
-    check_metadata(before, &fs::symlink_metadata(path)?)?;
-    let mut source = File::open(path)?;
-    check_metadata(before, &source.metadata()?)?;
-    let mut buf = [0; 8192];
-    for chunk in original.chunks(buf.len()) {
-        source.read_exact(&mut buf[..chunk.len()])?;
-        if &buf[..chunk.len()] != chunk {
-            return Err(conflict());
-        }
-    }
-    if source.read(&mut buf[..1])? != 0 {
-        return Err(conflict());
-    }
-    check_metadata(before, &fs::symlink_metadata(path)?)
-}
-
-fn finish(file: &File, meta: &Metadata) -> io::Result<()> {
-    file.set_permissions(meta.permissions())?;
-    file.sync_all()
-}
-
-fn replace(
-    path: &Path,
-    meta: &Metadata,
-    original: &[u8],
-    write: impl FnOnce(&mut File) -> io::Result<()>,
-    finalize: impl FnOnce(&File, &Metadata) -> io::Result<()>,
-    commit: impl FnOnce(&Path, &Path) -> io::Result<()>,
-) -> io::Result<()> {
-    check_metadata(meta, &fs::symlink_metadata(path)?)?;
-    if !meta.is_file() || meta.permissions().readonly() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "expected a writable regular file",
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 || meta.mode() & 0o6000 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "cannot replace a hard-linked or set-ID file",
-            ));
-        }
-    }
-    // Право записи в каталог не заменяет права записи в сам файл.
-    OpenOptions::new().write(true).open(path)?;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    for attempt in 0..64 {
-        let tmp = path.with_file_name(format!(".ktav-fmt-{}-{attempt}.tmp", std::process::id()));
-        let mut file = match options.open(&tmp) {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        };
-        let result = (|| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let new = file.metadata()?;
-                if (new.uid(), new.gid()) != (meta.uid(), meta.gid()) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "cannot preserve owner and group",
-                    ));
-                }
-            }
-            write(&mut file)?;
-            finalize(&file, meta)?;
-            drop(file);
-            check_source(path, meta, original)?;
-            commit(&tmp, path)
-        })();
-        if let Err(error) = result {
-            if let Err(cleanup) = fs::remove_file(&tmp) {
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!("{error}; temporary file cleanup: {cleanup}"),
-                ));
-            }
-            return Err(error);
-        }
-        return Ok(());
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "cannot reserve a temporary file",
-    ))
-}
+include!("../../file_save.rs");
 
 #[cfg(test)]
 mod tests {
@@ -170,18 +17,18 @@ mod tests {
         let before = fs::metadata(&path).unwrap();
         fs::hard_link(&path, &alias).unwrap();
         assert_eq!(
-            save(&path, &before, "original", "new").unwrap_err().kind(),
+            save(&path, &before, b"original", "new").unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
         fs::remove_file(alias).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
         assert_eq!(
-            save(&path, &before, "original", "new").unwrap_err().kind(),
+            save(&path, &before, b"original", "new").unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
         let readonly = fs::metadata(&path).unwrap();
         assert_eq!(
-            save(&path, &readonly, "original", "new")
+            save(&path, &readonly, b"original", "new")
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::PermissionDenied
@@ -250,9 +97,7 @@ mod tests {
             fs::write(other, "other").unwrap();
         }
         assert_eq!(
-            save(&path, &meta, &"a".repeat(8193), "new")
-                .unwrap_err()
-                .kind(),
+            save(&path, &meta, &[b'a'; 8193], "new").unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(fs::read(&path).unwrap(), vec![b'a'; 8193]);

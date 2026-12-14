@@ -591,6 +591,41 @@ fn raw_numeric_coercions_match_rust_parsing() {
 }
 
 #[test]
+fn collect_str_key_failure_never_publishes_a_partial_name() {
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    struct Name(bool);
+    impl std::fmt::Display for Name {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("雪.")?;
+            if self.0 {
+                return Err(std::fmt::Error);
+            }
+            f.write_str("key")
+        }
+    }
+    impl Serialize for Name {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.collect_str(self)
+        }
+    }
+    let mut map = BTreeMap::from([(Name(false), true)]);
+    let tree = to_value(&map).unwrap();
+    assert_eq!(tree.as_object().unwrap()["雪.key"], Value::Bool(true));
+    assert_eq!(parse(&to_string(&map).unwrap()).unwrap(), tree);
+    map.insert(Name(true), false);
+    fn check(value: &impl Serialize) {
+        for err in [to_value(value).unwrap_err(), to_string(value).unwrap_err()] {
+            assert!(
+                matches!(err, Error::Message(ref message) if message == "fmt error"),
+                "{err:?}"
+            );
+        }
+    }
+    check(&map);
+    check(&Field { value: vec![map] });
+}
+
+#[test]
 fn serialized_key_collisions_fail_on_both_paths() {
     fn collision(value: impl Serialize) {
         for error in [
@@ -888,6 +923,69 @@ fn empty_map_and_struct_positions_round_trip() {
 }
 
 #[test]
+fn file_replacement_preserves_mode_and_refuses_unsafe_targets() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("ktav-library-save-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("данные.ktav");
+    let value = Field { value: true };
+    assert!(matches!(
+        ktav::to_file(&value, dir.join("missing/child")),
+        Err(Error::Io(_))
+    ));
+    fs::write(&path, [0xff, 0x01]).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    }
+    ktav::to_file(&value, &path).unwrap();
+    let expected = to_string(&value).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    let mode = fs::metadata(&path).unwrap().permissions();
+    let mut readonly = mode.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&path, readonly).unwrap();
+    let refused = ktav::to_file(&Field { value: false }, &path);
+    fs::set_permissions(&path, mode).unwrap();
+    assert!(matches!(refused, Err(Error::Io(_))));
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        let alias = dir.join("alias");
+        symlink(&path, &alias).unwrap();
+        assert!(ktav::to_file(&Field { value: false }, &alias).is_err());
+        assert!(alias.is_symlink());
+        fs::remove_file(&alias).unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(ktav::to_file(&Field { value: false }, &path).is_err());
+        fs::remove_file(alias).unwrap();
+        let native = dir.join(std::ffi::OsStr::from_bytes(b"file-\xff"));
+        match ktav::to_file(&value, &native) {
+            #[cfg(target_os = "macos")]
+            Err(Error::Io(e)) if e.raw_os_error() == Some(92) => (),
+            result => {
+                result.unwrap();
+                ktav::to_file(&Field { value: false }, &native).unwrap();
+                assert_eq!(
+                    ktav::from_file::<Field<bool>, _>(&native).unwrap(),
+                    Field { value: false }
+                );
+                fs::remove_file(native).unwrap();
+            }
+        }
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn file_round_trip_and_io_envelope() {
     let dir = std::env::temp_dir().join(format!("ktav-file-roundtrip-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
@@ -989,4 +1087,30 @@ fn identifiers_and_non_string_enum_inputs_agree() {
     for value in [Value::String("no".into()), Value::Float("1.25".into())] {
         assert!(from_value::<Vec<bool>>(value).is_err());
     }
+}
+
+#[test]
+fn to_file_preserves_concurrent_creation_and_edits_during_serialize() {
+    struct Concurrent<'a>(&'a std::path::Path);
+    impl Serialize for Concurrent<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            std::fs::write(self.0, "new data").unwrap();
+            Field { value: true }.serialize(serializer)
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("ktav-conflict-library-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("input");
+    for existing in [false, true] {
+        if existing {
+            std::fs::write(&path, "old data").unwrap();
+        }
+        assert!(matches!(
+            ktav::to_file(&Concurrent(&path), &path),
+            Err(Error::Io(_))
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"new data");
+        std::fs::remove_file(&path).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
 }
