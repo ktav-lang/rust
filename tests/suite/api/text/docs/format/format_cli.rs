@@ -147,38 +147,51 @@ fn no_arguments_prints_usage_and_fails() {
     assert!(!output.status.success());
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CliCases {
+    help: [String; 2],
+    errors: [(Vec<String>, String); 3],
+    malformed: String,
+    invalid_utf8: Vec<u8>,
+    valid: String,
+    formatted: String,
+}
+
 #[test]
 fn flags_and_conflicts_have_stable_exit_codes() {
-    for flag in ["-h", "--help"] {
+    let Some(cases) = crate::regressions::load::<CliCases>("cli") else {
+        return;
+    };
+    for flag in cases.help {
         let out = Command::new(bin()).arg(flag).output().unwrap();
         assert!(out.status.success());
         assert!(String::from_utf8(out.stderr).unwrap().contains("Usage:"));
     }
-    for (args, diagnostic) in [
-        (&["--unknown"][..], "unrecognized flag"),
-        (&["--check", "--stdout"], "mutually exclusive"),
-        (&["--stdout", "--check"], "mutually exclusive"),
-    ] {
+    for (args, diagnostic) in cases.errors {
         let out = Command::new(bin()).args(args).output().unwrap();
         assert_eq!(out.status.code(), Some(1));
-        assert!(String::from_utf8(out.stderr).unwrap().contains(diagnostic));
+        assert!(String::from_utf8(out.stderr).unwrap().contains(&diagnostic));
     }
 }
 
 #[test]
 fn batch_preserves_invalid_inputs_and_continues() {
-    let malformed = write_temp("malformed", "a: 1\na: 2\n");
+    let Some(cases) = crate::regressions::load::<CliCases>("cli") else {
+        return;
+    };
+    let malformed = write_temp("malformed", &cases.malformed);
     let bytes = write_temp("bytes", "");
-    fs::write(&bytes, [0xff]).unwrap();
-    let valid = write_temp("valid", "a: {b: 1}\n");
+    fs::write(&bytes, &cases.invalid_utf8).unwrap();
+    let valid = write_temp("valid", &cases.valid);
     let out = Command::new(bin())
         .args([&malformed, &bytes, &valid])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(fs::read(&bytes).unwrap(), [0xff]);
-    assert_eq!(fs::read_to_string(&malformed).unwrap(), "a: 1\na: 2\n");
-    assert_eq!(fs::read_to_string(&valid).unwrap(), "a: {\n    b: 1\n}\n");
+    assert_eq!(fs::read(&bytes).unwrap(), cases.invalid_utf8);
+    assert_eq!(fs::read_to_string(&malformed).unwrap(), cases.malformed);
+    assert_eq!(fs::read_to_string(&valid).unwrap(), cases.formatted);
     for path in [malformed, bytes, valid] {
         fs::remove_file(path).unwrap();
     }

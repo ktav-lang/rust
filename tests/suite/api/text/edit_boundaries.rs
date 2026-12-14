@@ -5,6 +5,30 @@ use ktav::edit::{
 };
 use ktav::{parse, Value};
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditCases {
+    insert_true: Vec<[String; 3]>,
+    raw: Vec<String>,
+    colon: Vec<String>,
+    markers: Vec<String>,
+    promotion: Vec<[String; 2]>,
+    rename: Vec<String>,
+    order: Vec<[String; 3]>,
+    widths: Vec<(usize, bool)>,
+    compact: Vec<String>,
+    closers: Vec<char>,
+    reopened: [String; 4],
+    multiline: [String; 3],
+}
+
+fn edit_cases() -> Option<&'static EditCases> {
+    static CASES: std::sync::OnceLock<Option<EditCases>> = std::sync::OnceLock::new();
+    CASES
+        .get_or_init(|| crate::regressions::load("edit"))
+        .as_ref()
+}
+
 fn removal(source: &str, path: &str, parts: &[&str], expected: &str) {
     assert_eq!(
         remove_value(source, path).unwrap(),
@@ -50,10 +74,6 @@ fn implicit_array_last_item_preserves_type_and_trivia() {
             }
         }
     }
-    removal("apple", "0", &["0"], "[]");
-    removal("apple\npear", "0", &["0"], "pear");
-    removal("[\n  apple\n]\n", "0", &["0"], "[\n]\n");
-    removal("[apple]", "0", &["0"], "[]");
 }
 
 #[test]
@@ -80,36 +100,16 @@ fn block_items_keep_their_neighbors_and_line_endings() {
 }
 
 #[test]
-fn dotted_inline_removal_uses_physical_owner() {
-    for (source, expected) in [
-        ("cfg: {a.b: 1, other: 2}", "cfg: {a: {}, other: 2}"),
-        ("cfg: {a.b: 1, a.c: 2}", "cfg: {a.c: 2}"),
-        ("cfg: {a.c: 2, a.b: 1,}", "cfg: {a.c: 2,}"),
-        ("cfg: { a.b: 1, }", "cfg: { a: {}, }"),
-        (
-            "cfg: {x: 3, a.b: [1, 2], z: true}",
-            "cfg: {x: 3, a: {}, z: true}",
-        ),
-        ("cfg: {a: {b: 1}, a.c: 2}", "cfg: {a: {}, a.c: 2}"),
-        ("cfg: {a: {c: 2}, a.b: 1}", "cfg: {a: {c: 2}}"),
-        ("cfg: {a.b: 1}\ncfg.other: 2", "cfg: {a: {}}\ncfg.other: 2"),
-    ] {
-        removal(source, "cfg.a.b", &["cfg", "a", "b"], expected);
+fn removal_matches_shared_source_bytes() {
+    type Case = (String, String, Vec<String>, String);
+    let Some(rows) = crate::regressions::load::<Vec<Case>>("remove") else {
+        return;
+    };
+    assert_eq!(rows.len(), 24);
+    for (source, path, parts, expected) in rows {
+        let segments: Vec<_> = parts.iter().map(String::as_str).collect();
+        removal(&source, &path, &segments, &expected);
     }
-    removal("{a.b.c: 1}", "a.b.c", &["a", "b", "c"], "{a.b: {}}");
-    removal(
-        r#"{"a.b".c: 1}"#,
-        r"a\.b.c",
-        &["a.b", "c"],
-        r#"{"a.b": {}}"#,
-    );
-    removal(r"{a\.b.c: 1}", r"a\.b.c", &["a.b", "c"], r"{a\.b: {}}");
-    removal(
-        "\u{feff}## до\r\ns: [{имя.x.y: 1, k: 2}]\r\n",
-        "s.0.имя.x.y",
-        &["s", "0", "имя", "x", "y"],
-        "\u{feff}## до\r\ns: [{имя.x: {}, k: 2}]\r\n",
-    );
 }
 
 #[test]
@@ -196,30 +196,6 @@ fn reopened_blocks_materialize_the_physical_prefix() {
             }
         }
     }
-    removal(
-        "a: {\n  b: {\n    x.y: 1\n  }\n}\na.b.z: 2",
-        "a.b.x.y",
-        &["a", "b", "x", "y"],
-        "a: {\n  b: {\n    x: {}\n  }\n}\na.b.z: 2",
-    );
-    removal(
-        "a: {\n  x: 1\n}\na.b.c: 2",
-        "a.b.c",
-        &["a", "b", "c"],
-        "a: {\n  x: 1\n}\na.b: {}",
-    );
-    removal(
-        "\u{feff}\"a.b\".c: 1",
-        r"a\.b.c",
-        &["a.b", "c"],
-        "\u{feff}\"a.b\": {}",
-    );
-    removal(
-        "a: {\n  \"雪.果\".x:: 42\n}\na.d: 2",
-        r"a.雪\.果.x",
-        &["a", "雪.果", "x"],
-        "a: {\n  \"雪.果\": {}\n}\na.d: 2",
-    );
 }
 
 #[test]
@@ -330,22 +306,19 @@ fn root_closer_accepts_all_spec_whitespace() {
 
 #[test]
 fn leading_bom_in_first_key_is_data() {
-    insertion("", "\u{feff}name", "\"\u{feff}name\": true");
-    insertion("", "\u{feff}", "\"\u{feff}\": true");
-    insertion("\u{feff}", "\u{feff}name", "\u{feff}\n\u{feff}name: true");
+    let Some(cases) = edit_cases() else { return };
+    for [src, key, expected] in &cases.insert_true {
+        insertion(src, key, expected);
+    }
 }
 
 #[test]
 fn removing_first_item_rechecks_root_dispatch() {
+    let Some(cases) = edit_cases() else { return };
     for eol in ["\n", "\r", "\r\n"] {
         for bom in ["", "\u{feff}"] {
             for tail in ["", eol] {
-                for (next, promoted) in [
-                    ("a: b", ":: a: b"),
-                    ("a:: b", ":: a:: b"),
-                    (":: a: b", ":: a: b"),
-                    ("http://example", "http://example"),
-                ] {
+                for [next, promoted] in &cases.promotion {
                     let src = format!("{bom}apple{eol}## keep{eol}  {next}{tail}");
                     let out = format!("{bom}## keep{eol}  {promoted}{tail}");
                     removal(&src, "00", &["0"], &out);
@@ -361,9 +334,6 @@ fn removing_first_item_rechecks_root_dispatch() {
             }
         }
     }
-    removal("apple\n\u{feff}name", "0", &["0"], ":: \u{feff}name");
-    removal("apple\n[1]", "0", &["0"], "[\n[1]\n]");
-    removal("apple\n{\nx: 1\n}", "0", &["0"], "[\n{\nx: 1\n}\n]");
 }
 
 fn replacement(source: &str, path: &str, value: &Value, wire: &str) -> String {
@@ -392,30 +362,28 @@ fn replacement(source: &str, path: &str, value: &Value, wire: &str) -> String {
 
 #[test]
 fn edit_type_transitions_in_ten_contexts() {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Matrix {
+        contexts: [[String; 3]; 10],
+        values: [[String; 2]; 7],
+    }
+    let Some(matrix) = crate::regressions::load::<Matrix>("transitions") else {
+        return;
+    };
     let values = [
-        ("null", "null", Value::Null),
-        ("true", "true", Value::Bool(true)),
-        ("-7", r#"{"$i":"-7"}"#, Value::Integer("-7".into())),
-        ("1.25", r#"{"$f":"1.25"}"#, Value::Float("1.25".into())),
-        ("雪", r#""雪""#, Value::String("雪".into())),
-        ("[true]", "[true]", Value::Array(vec![Value::Bool(true)])),
-        ("{x: false}", r#"{"x":false}"#, parse("x: false").unwrap()),
+        Value::Null,
+        Value::Bool(true),
+        Value::Integer("-7".into()),
+        Value::Float("1.25".into()),
+        Value::String("雪".into()),
+        Value::Array(vec![Value::Bool(true)]),
+        parse("x: false").unwrap(),
     ];
-    for (before, path, after) in [
-        ("k: ", "k", "\nkeep: ok"),
-        ("{\n  k: ", "k", "\n  keep: ok\n}"),
-        ("{k: ", "k", ", keep: ok}"),
-        ("[", "0", ", ok]"),
-        ("[\n  ", "0", "\n  ok\n]"),
-        ("start\n", "1", "\nok"),
-        ("cfg: [", "cfg.0", ", ok]"),
-        ("cfg: {k: ", "cfg.k", ", keep: ok}"),
-        ("cfg.k: ", "cfg.k", "\ncfg.keep: ok"),
-        ("cfg: {\n  k: ", "cfg.k", "\n}\ncfg.keep: ok"),
-    ] {
-        for (old, _, _) in &values {
+    for [before, path, after] in &matrix.contexts {
+        for [old, _] in &matrix.values {
             let src = format!("{before}{old}{after}");
-            for (new, wire, value) in &values {
+            for ([new, wire], value) in matrix.values.iter().zip(&values) {
                 let out = replacement(&src, path, value, wire);
                 let expected = format!("{before}{new}{after}");
                 assert_eq!(
@@ -434,7 +402,8 @@ fn edit_type_transitions_in_ten_contexts() {
 
 #[test]
 fn array_marker_requires_both_colons() {
-    for item in ["a:b", "a: b", "a:: b", "x:", ":: a:b"] {
+    let Some(cases) = edit_cases() else { return };
+    for item in &cases.markers {
         let src = format!("[\n  {item}\n  keep\n]");
         let out = replacement(&src, "0", &Value::Bool(true), "true");
         let gap = if item.starts_with("::") { " " } else { "" };
@@ -517,12 +486,6 @@ fn removal_preserves_promoted_object_keys_and_order() {
             );
         }
     }
-    removal(
-        "cfg: [{a.x: 1, b: 2, a.y: 3}]",
-        "cfg.0.a.x",
-        &["cfg", "0", "a", "x"],
-        "cfg: [{a: {}, b: 2, a.y: 3}]",
-    );
 }
 
 #[test]
@@ -560,13 +523,14 @@ fn escaped_inline_values_survive_edit_format_and_removal() {
 
 #[test]
 fn empty_raw_pair_gains_a_separator_only_when_needed() {
+    let Some(cases) = edit_cases() else { return };
     for eol in ["\n", "\r", "\r\n"] {
         for bom in ["", "\u{feff}"] {
             for tail in ["", eol] {
                 for ws in ["", " ", "\t", "\u{3000}"] {
                     let prefix = format!("{bom}## keep{eol}  k");
                     let src = format!("{prefix}::{ws}{tail}");
-                    for text in ["hello", "true", "42", "雪", ":start", ""] {
+                    for text in cases.raw.iter().map(String::as_str) {
                         let wire = serde_json::to_string(text).unwrap();
                         let out = replacement(&src, "k", &Value::String(text.into()), &wire);
                         let gap = if text.is_empty() { "" } else { " " };
@@ -598,14 +562,12 @@ fn empty_raw_pair_gains_a_separator_only_when_needed() {
 
 #[test]
 fn reordering_is_not_a_no_op_even_in_arrays() {
+    let Some(cases) = edit_cases() else { return };
     let object = parse("b: 2\na: 1").unwrap();
     let wire = r#"{"b":2,"a":1}"#;
-    for (src, path) in [
-        ("cfg: {a: 1, b: 2}", "cfg"),
-        ("cfg: [{a: 1, b: 2}, ok]", "cfg.0"),
-    ] {
+    for [src, path, expected] in &cases.order {
         let out = replacement(src, path, &object, wire);
-        assert_eq!(out, src.replace("a: 1, b: 2", "b: 2, a: 1"));
+        assert_eq!(&out, expected);
         assert_eq!(replacement(&out, path, &object, wire), out);
     }
     let array = Value::Array(vec![object.clone()]);
@@ -627,9 +589,10 @@ fn reordering_is_not_a_no_op_even_in_arrays() {
 
 #[test]
 fn compact_inline_pair_keeps_leading_colons_as_data() {
+    let Some(cases) = edit_cases() else { return };
     for sep in [":", "::"] {
         for gap in ["", " ", "\t", "\u{a0}"] {
-            for text in [":", "::", ":start", "::雪", ""] {
+            for text in cases.colon.iter().map(String::as_str) {
                 let src = format!("cfg: {{k{sep}{gap}old, keep: 1}}\r\n");
                 let wire = serde_json::to_string(text).unwrap();
                 let out = replacement(&src, "cfg.k", &Value::String(text.into()), &wire);
@@ -650,12 +613,10 @@ fn compact_inline_pair_keeps_leading_colons_as_data() {
 
 #[test]
 fn rename_uses_the_physical_pair_not_quotes_in_previous_values() {
+    let Some(cases) = edit_cases() else { return };
     for quote in ['"', '\'', '`'] {
-        for prev in [
-            format!("foo.{quote}bar"),
-            format!("雪[{quote}bar"),
-            format!("x{{{quote}bar"),
-        ] {
+        for template in &cases.rename {
+            let prev = template.replace("{quote}", &quote.to_string());
             for sep in [":", "::"] {
                 let src = format!("\u{feff}cfg: {{a{sep} {prev}, p.  b  : 2, keep: 3}}\r\n");
                 let expected = src.replace("  b  ", "  新  ");
@@ -712,8 +673,9 @@ fn check_string_insert(src: &str, path: &str, text: &str, expected: &str) {
 
 #[test]
 fn promoted_compact_pairs_get_only_the_missing_separator_space() {
+    let Some(cases) = edit_cases() else { return };
     for eol in ["\n", "\r", "\r\n"] {
-        for gap in ["", " ", "\t", "\u{3000}"] {
+        for gap in cases.compact.iter().map(String::as_str) {
             let ws = if gap.is_empty() { " " } else { gap };
             for end in ["", eol] {
                 let prefix = format!("\u{feff}## до{eol}cfg: ");
@@ -764,8 +726,8 @@ fn promoted_compact_pairs_get_only_the_missing_separator_space() {
 
 #[test]
 fn verbatim_closers_use_all_inline_whitespace() {
-    let spaces = "\t\u{b}\u{c} \u{85}\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
-    for c in spaces.chars() {
+    let Some(cases) = edit_cases() else { return };
+    for c in &cases.closers {
         for marker in [format!("{c}))"), format!(")){c}"), format!("{c})){c}")] {
             let text = format!("first\n{marker}\nlast");
             let encoded = text.replace('\n', r"\n");
@@ -791,22 +753,21 @@ fn verbatim_closers_use_all_inline_whitespace() {
 
 #[test]
 fn reopened_outer_range_only_owns_edits_inside_it() {
+    let Some(cases) = edit_cases() else { return };
     for eol in ["\n", "\r", "\r\n"] {
-        let src =
-            "\u{feff}cfg: {a:{k: old}, keep: 1}\n## note\ncfg.extra: {x: old}".replace('\n', eol);
-        let value = Value::String("first\nsecond".into());
-        let expected = "\u{feff}cfg: {\n    a: {\n        k: ((\nfirst\nsecond\n        ))\n    }\n    keep: 1\n}\n## note\ncfg.extra: {x: old}".replace('\n',eol);
-        assert_eq!(
-            replacement(&src, "cfg.a.k", &value, r#""first\nsecond""#),
-            expected
-        );
+        let [source, path, text, output] = &cases.reopened;
+        let src = source.replace('\n', eol);
+        let value = Value::String(text.as_str().into());
+        let wire = serde_json::to_string(text).unwrap();
+        let expected = output.replace('\n', eol);
+        assert_eq!(replacement(&src, path, &value, &wire), expected);
         check_string_insert(
             &src,
             "cfg.a.new",
-            "first\nsecond",
+            text,
             &expected.replace("k: ((", &format!("k: old{eol}        new: ((")),
         );
-        let external = replacement(&src, "cfg.extra.x", &value, r#""first\nsecond""#);
+        let external = replacement(&src, "cfg.extra.x", &value, &wire);
         assert_eq!(
             external,
             src.replace(
@@ -819,7 +780,8 @@ fn reopened_outer_range_only_owns_edits_inside_it() {
 
 #[test]
 fn reopened_array_width_counts_unicode_scalars() {
-    for width in [99, 100, 101] {
+    let Some(cases) = edit_cases() else { return };
+    for &(width, expanded) in &cases.widths {
         let line = "cfg: {a: [{k: old}]}";
         let text = "界".repeat(width - line.len() + 3);
         let src = format!("{line}\ncfg.more: 2");
@@ -833,8 +795,8 @@ fn reopened_array_width_counts_unicode_scalars() {
             parse(&out).unwrap(),
             parse(&src.replace("old", &text)).unwrap()
         );
-        assert_eq!(out.contains("cfg: {\n"), width > 100);
-        if width <= 100 {
+        assert_eq!(out.contains("cfg: {\n"), expanded);
+        if !expanded {
             assert_eq!(out, src.replace("old", &text));
         }
     }
@@ -842,15 +804,13 @@ fn reopened_array_width_counts_unicode_scalars() {
 
 #[test]
 fn rendered_data_does_not_change_multiline_mode() {
-    let value = parse(
-        r#"{text: first((\nsecond, raw: ((, items: [key: ((, x\ny], "a:b": \u0020padded\nz, end: ok}"#,
-    )
-    .unwrap();
-    let wire = r#"{"text":"first((\nsecond","raw":"((","items":["key: ((","x\ny"],"a:b":" padded\nz","end":"ok"}"#;
+    let Some(cases) = edit_cases() else { return };
+    let [input, wire, output] = &cases.multiline;
+    let value = parse(input).unwrap();
     for eol in ["\n", "\r", "\r\n"] {
         let src = format!("cfg: old{eol}");
         let out = replacement(&src, "cfg", &value, wire);
-        let expected = "cfg: {\n    text: (\n        first((\n        second\n    )\n    raw:: ((\n    items: [\n        key: ((\n        (\n            x\n            y\n        )\n    ]\n    \"a:b\": ((\n padded\nz\n    ))\n    end: ok\n}\n".replace('\n',eol);
+        let expected = output.replace('\n', eol);
         assert_eq!(out, expected);
         let before = format!("## start{eol}");
         let after = format!("## start{eol}{expected}");

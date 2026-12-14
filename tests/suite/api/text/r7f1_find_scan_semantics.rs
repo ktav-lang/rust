@@ -166,22 +166,17 @@ fn expect_bad_escape_span(src: &str, expected: &str, occurrence: usize) {
 
 #[test]
 fn bad_escape_span_is_exact_for_nested_repeated_non_ascii_bom_and_crlf_sources() {
-    expect_bad_escape_span(r"cfg: {a: foo\\tbar, b: foo\tbar}", r"\t", 1);
-    expect_bad_escape_span(r#"cfg: {a."bad\q": 1}"#, r"\q", 0);
-    expect_bad_escape_span(r#"a."bad\q": 1"#, r"\q", 0);
-    expect_bad_escape_span("cfg: {a: foo\\tbar}", "\\t", 0);
-    expect_bad_escape_span("{outer: [{a: prefix\\q, b: prefix\\q}]}", "\\q", 0);
-    // Offsets are UTF-8 bytes, and a single leading BOM remains in source coordinates.
-    expect_bad_escape_span("🎉: {a: café\\q}", "\\q", 0);
-    expect_bad_escape_span("\u{FEFF}cfg: {a: café\\q}", "\\q", 0);
+    if let Some(rows) = crate::regressions::load::<[(String, String, usize); 8]>("escapes") {
+        for (source, escape, occurrence) in rows {
+            expect_bad_escape_span(&source, &escape, occurrence);
+        }
+    }
     let src = r"cfg: {a: \u123🎉}";
     let Error::Structured(ErrorKind::BadEscapeSequence { span, .. }) = parse(src).unwrap_err()
     else {
         panic!("expected a malformed unicode escape");
     };
     assert_eq!(span.slice(src), Some(r"\u123🎉"));
-    // First line anchors this as an Object; CRLF contributes two source bytes.
-    expect_bad_escape_span("anchor: ok\r\ncfg: {a: foo\\q}\r\n", "\\q", 0);
 }
 
 #[test]

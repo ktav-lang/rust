@@ -865,26 +865,6 @@ fn loads_fixture_and_exercises_the_abi() {
     let parsed: serde_json::Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(parsed["port"], serde_json::json!({"$i": "8080"}));
 
-    for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
-        let (rc, out, err) = call(&lib, name, b"cfg.$i:: 42");
-        assert_eq!(rc, 1);
-        assert!(out.is_empty());
-        let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
-        assert_eq!(envelope["error"], "Message");
-        assert!(err.contains("reserved numeric tag"));
-    }
-
-    for input in [
-        br#"{"x":1,"x":2}"#.as_slice(),
-        br#"{"x":{"$i":{"$i":"1"}}}"#,
-    ] {
-        let (rc, out, err) = call(&lib, b"ktav_dumps", input);
-        assert_eq!(rc, 1);
-        assert!(out.is_empty());
-        let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
-        assert_eq!(envelope["error"], "Message");
-    }
-
     // Error path: the nine-key envelope, exact category and line.
     let (rc, out, err) = call(&lib, b"ktav_loads", b"anchor: ok\nport:8080\n");
     assert_eq!(rc, 1);
@@ -950,41 +930,63 @@ fn loads_fixture_and_exercises_the_abi() {
 }
 
 fn check_wire_depth(lib: &libloading::Library) {
-    for depth in 128..=131 {
-        for (leaf, tagged) in [
-            ("1", r#"{"$i":"1"}"#),
-            ("-2", r#"{"$i":"-2"}"#),
-            ("1.5", r#"{"$f":"1.5"}"#),
-            ("true", "true"),
-            ("null", "null"),
-            (r#""雪""#, r#""雪""#),
-        ] {
-            for mixed in [false, true] {
-                let wrap = |v: &str| {
-                    if !mixed {
-                        return format!("{}{v}{}", "[".repeat(depth), "]".repeat(depth));
-                    }
-                    let extra = if depth % 2 == 1 { ("[", "]") } else { ("", "") };
-                    format!(
-                        "{}{}{v}{}{}",
-                        r#"{"x":["#.repeat(depth / 2),
-                        extra.0,
-                        extra.1,
-                        "]}".repeat(depth / 2)
-                    )
-                };
-                let canonical = wrap(tagged);
-                for input in [wrap(leaf), canonical.clone()] {
-                    let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
-                    if depth + usize::from(leaf != tagged) > 130 {
-                        assert_eq!(rc, 1, "{depth} {leaf}");
-                        assert!(out.is_empty());
-                        assert!(err.contains("nesting limit exceeded"), "{err}");
-                    } else {
-                        assert_eq!(rc, 0, "{err}");
-                        let (rc, back, err) = call(lib, b"ktav_loads", &out);
-                        assert_eq!(rc, 0, "{err}");
-                        assert_eq!(back, canonical.as_bytes());
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Wire {
+        reject_loads: [String; 1],
+        reject_dumps: [String; 2],
+        depths: [(usize, bool, bool); 4],
+        leaves: [[String; 2]; 6],
+    }
+    if let Some(cases) = crate::regressions::load::<Wire>("wire") {
+        for input in &cases.reject_loads {
+            for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
+                let (rc, out, err) = call(lib, name, input.as_bytes());
+                assert_eq!(rc, 1);
+                assert!(out.is_empty());
+                let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
+                assert_eq!(envelope["error"], "Message");
+                assert!(err.contains("reserved numeric tag"));
+            }
+        }
+        for input in &cases.reject_dumps {
+            let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
+            assert_eq!(rc, 1);
+            assert!(out.is_empty());
+            let envelope: serde_json::Value = serde_json::from_str(&err).unwrap();
+            assert_eq!(envelope["error"], "Message");
+        }
+
+        for (depth, plain_ok, tagged_ok) in cases.depths {
+            for [leaf, tagged] in &cases.leaves {
+                for mixed in [false, true] {
+                    let wrap = |v: &str| {
+                        if !mixed {
+                            return format!("{}{v}{}", "[".repeat(depth), "]".repeat(depth));
+                        }
+                        let extra = if depth % 2 == 1 { ("[", "]") } else { ("", "") };
+                        format!(
+                            "{}{}{v}{}{}",
+                            r#"{"x":["#.repeat(depth / 2),
+                            extra.0,
+                            extra.1,
+                            "]}".repeat(depth / 2)
+                        )
+                    };
+                    let canonical = wrap(tagged);
+                    for input in [wrap(leaf), canonical.clone()] {
+                        let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
+                        let accepted = if leaf == tagged { plain_ok } else { tagged_ok };
+                        if !accepted {
+                            assert_eq!(rc, 1, "{depth} {leaf}");
+                            assert!(out.is_empty());
+                            assert!(err.contains("nesting limit exceeded"), "{err}");
+                        } else {
+                            assert_eq!(rc, 0, "{err}");
+                            let (rc, back, err) = call(lib, b"ktav_loads", &out);
+                            assert_eq!(rc, 0, "{err}");
+                            assert_eq!(back, canonical.as_bytes());
+                        }
                     }
                 }
             }

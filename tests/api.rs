@@ -11,3 +11,6 @@ mod text;
 mod thin;
 #[path = "suite/api/value.rs"]
 mod value;
+
+#[path = "fixtures/regressions.rs"]
+mod regressions;
