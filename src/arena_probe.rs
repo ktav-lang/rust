@@ -200,7 +200,7 @@ fn probe_used(bump: &mut Bump, reserved_post: usize) -> usize {
 /// Measure one document against one arena entry point (`parse_events_raw`
 /// or `parse_events_merged`) using the crate's `Bump::with_capacity` policy.
 fn measure_arena(name: &'static str, doc: &str, raw: bool) -> Row {
-    let reserved_policy = (doc.len() / 4).saturating_mul(24) + 4096;
+    let reserved_policy = crate::arena_capacity(doc.len());
     let mut bump = Bump::with_capacity(reserved_policy);
     let reserved_init = bump.allocated_bytes();
     let chunks_before = chunk_count(&mut bump);
@@ -331,12 +331,24 @@ impl Row {
 
 #[test]
 fn requested_and_allocated_ratios_use_distinct_denominators() {
-    let row = measure_arena("small", "x: 1", false);
-    assert!(row.reserved_init > row.reserved_policy);
-    let (requested, allocated) = row.usage_ratios();
-    assert!(requested > allocated && allocated > 0.0);
-    assert!((requested * row.reserved_policy as f64 - row.used as f64).abs() < 1e-9);
-    assert!((allocated * row.reserved_init as f64 - row.used as f64).abs() < 1e-9);
+    let row = Row {
+        reserved_policy: 4096,
+        reserved_init: 8192,
+        used: 2048,
+        ..measure_arena("small", "x: 1", false)
+    };
+    assert_eq!(row.usage_ratios(), (0.5, 0.25));
+}
+
+#[test]
+fn arena_capacity_rounds_and_saturates() {
+    for n in 0..8 {
+        assert_eq!(crate::arena_capacity(n), if n < 4 { 4096 } else { 4120 });
+    }
+    let last = (usize::MAX - 4096) / 24;
+    assert_eq!(crate::arena_capacity(last * 4), last * 24 + 4096);
+    assert_eq!(crate::arena_capacity((last + 1) * 4), usize::MAX);
+    assert_eq!(crate::arena_capacity(usize::MAX), usize::MAX);
 }
 
 fn print_table_1(title: &str, rows: &[Row]) {
@@ -460,6 +472,7 @@ fn arena_probe_reserved_vs_used_report() {
     for rows in [m1, r1] {
         assert_eq!(rows.len(), a1.len());
         for (row, alloc) in rows.iter().zip(a1) {
+            assert!(row.reserved_init >= row.reserved_policy);
             assert_eq!(row.name, alloc.name);
             assert_eq!(row.events.is_some(), alloc.ok, "{}", row.name);
             assert_eq!(

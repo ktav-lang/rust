@@ -623,6 +623,29 @@ fn collect_str_key_failure_never_publishes_a_partial_name() {
     }
     check(&map);
     check(&Field { value: vec![map] });
+    check(&Name(true));
+    check(&Field { value: Name(true) });
+    check(&[Name(true)]);
+    check(&[Name(false), Name(true)]);
+    check(&Field {
+        value: vec![Name(true)],
+    });
+    for value in [vec![Name(false)], vec![Name(false), Name(false)]] {
+        assert_eq!(
+            parse(&to_string(&value).unwrap()).unwrap(),
+            to_value(&value).unwrap()
+        );
+    }
+    let path = std::env::temp_dir().join(format!("ktav-display-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let file = path.join("doc");
+    std::fs::write(&file, "original").unwrap();
+    assert!(
+        matches!(ktav::to_file(&[Name(true)], &file), Err(Error::Message(m)) if m == "fmt error")
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(path).unwrap();
 }
 
 #[test]
@@ -982,6 +1005,77 @@ fn file_replacement_preserves_mode_and_refuses_unsafe_targets() {
     }
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
     fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn relative_path_survives_serializer_changing_directory() {
+    use std::{env, fs, process};
+    const CHILD: &str = "KTAV_CWD_TEST_CHILD";
+    if env::var_os(CHILD).is_some() {
+        struct Move;
+        impl Serialize for Move {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                env::set_current_dir("other").unwrap();
+                Field { value: true }.serialize(s)
+            }
+        }
+        for name in ["new", "existing"] {
+            ktav::to_file(&Move, name).unwrap();
+            env::set_current_dir("..").unwrap();
+        }
+        return;
+    }
+    let dir = env::temp_dir().join(format!("ktav-cwd-{}", process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir(dir.join("other")).unwrap();
+    fs::write(dir.join("existing"), "original").unwrap();
+    let status = process::Command::new(env::current_exe().unwrap())
+        .current_dir(&dir)
+        .env(CHILD, "1")
+        .arg("relative_path_survives_serializer_changing_directory")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(fs::read_dir(dir.join("other")).unwrap().count(), 0);
+    for name in ["new", "existing"] {
+        let file = dir.join(name);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            to_string(&Field { value: true }).unwrap()
+        );
+        fs::remove_file(file).unwrap();
+    }
+    fs::remove_dir(dir.join("other")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn new_file_respects_reserved_names_and_exhaustion() {
+    use std::{fs, process};
+    let dir = std::env::temp_dir().join(format!("ktav-reserve-{}", process::id()));
+    fs::create_dir(&dir).unwrap();
+    let name = |i| dir.join(format!(".ktav-fmt-{}-{i}.tmp", process::id()));
+    let value = Field { value: true };
+    ktav::to_file(&value, name(0)).unwrap();
+    assert_eq!(
+        fs::read_to_string(name(0)).unwrap(),
+        to_string(&value).unwrap()
+    );
+    assert!(!name(1).exists());
+    for i in 1..64 {
+        fs::write(name(i), "occupied").unwrap();
+    }
+    let target = dir.join("new");
+    assert!(
+        matches!(ktav::to_file(&value, &target), Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    assert!(!target.exists());
+    for i in 1..64 {
+        assert_eq!(fs::read_to_string(name(i)).unwrap(), "occupied");
+        fs::remove_file(name(i)).unwrap();
+    }
+    fs::remove_file(name(0)).unwrap();
     fs::remove_dir(dir).unwrap();
 }
 

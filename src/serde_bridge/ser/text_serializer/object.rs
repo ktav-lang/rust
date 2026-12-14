@@ -448,6 +448,8 @@ impl<'a> ser::Serializer for PairValueSer<'a> {
         self.write_scalar_line(&s)
     }
 
+    collect_display!();
+
     fn serialize_str(self, v: &str) -> Result<()> {
         self.write_scalar_line(v)
     }

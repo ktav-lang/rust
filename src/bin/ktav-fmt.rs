@@ -13,7 +13,7 @@
 //! ktav-fmt -                 read one document from stdin, write to stdout
 //! ```
 
-#[path = "ktav-fmt/replace.rs"]
+#[path = "../file_save.rs"]
 mod replace;
 
 use std::fs::File;

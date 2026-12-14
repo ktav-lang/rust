@@ -282,7 +282,7 @@ pub fn parse_events<F>(input: &str, mut callback: F) -> Result<()>
 where
     F: FnMut(ParseEvent<'_>),
 {
-    let arena_bytes = (input.len() / 4).saturating_mul(24) + 4096;
+    let arena_bytes = crate::arena_capacity(input.len());
     let bump = Bump::with_capacity(arena_bytes);
     let (events, _) = parse_events_raw(input, &bump)?;
     for e in events.iter() {

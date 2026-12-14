@@ -10,6 +10,18 @@ fn duplicate_key(key: &str) -> crate::error::Error {
     crate::error::Error::Message(format!("duplicate serialized key: {key:?}"))
 }
 
+// В отличие от Display::to_string, возвращаем ошибку форматирования вызывающему.
+macro_rules! collect_display {
+    () => {
+        fn collect_str<T: ?Sized + std::fmt::Display>(self, value: &T) -> crate::Result<Self::Ok> {
+            let mut text = String::new();
+            std::fmt::write(&mut text, format_args!("{value}"))
+                .map_err(|_| crate::Error::Message("fmt error".into()))?;
+            self.serialize_str(&text)
+        }
+    };
+}
+
 mod text_serializer;
 mod to_value;
 mod value_serializer;

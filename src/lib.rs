@@ -111,6 +111,11 @@ pub mod error;
 
 mod document;
 mod file_save;
+
+fn arena_capacity(len: usize) -> usize {
+    (len / 4).saturating_mul(24).saturating_add(4096)
+}
+
 pub use document::{parser, render, value};
 
 mod serde_bridge;
@@ -190,7 +195,7 @@ pub fn from_str<T: DeserializeOwned>(s: &str) -> Result<T> {
     // Pre-size the bump arena to avoid re-allocations during event parsing.
     // Each Event is 24 bytes; the pre-allocated count is ~text.len()/4.
     // Adding overhead for the bump metadata and per-object-level BumpVecs.
-    let arena_bytes = (s.len() / 4).saturating_mul(24) + 4096;
+    let arena_bytes = crate::arena_capacity(s.len());
     let bump = bumpalo::Bump::with_capacity(arena_bytes);
     // parse_events_merged applies the spec § 5.3.2 reopen-merge pass
     // only when the parser reports re-opened dotted-key prefixes;
@@ -219,7 +224,57 @@ pub fn to_string<T: ?Sized + Serialize>(value: &T) -> Result<String> {
     ser::to_string(value)
 }
 
+fn create_document(
+    path: &Path,
+    text: &str,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    cleanup: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = file_save::with_temp(path, |mut file, tmp| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        link(tmp, path)
+    })?;
+    cleanup(&tmp)
+}
+
+#[test]
+fn new_document_errors_before_and_after_link() {
+    use std::io::ErrorKind;
+    let dir = std::env::temp_dir().join(format!("ktav-link-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("new");
+    let err = create_document(
+        &path,
+        "x: 1",
+        |_, _| Err(ErrorKind::Unsupported.into()),
+        |p| fs::remove_file(p),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    let mut leftover = None;
+    let err = create_document(
+        &path,
+        "x: 1",
+        |a, b| fs::hard_link(a, b),
+        |tmp| {
+            leftover = Some(tmp.to_owned());
+            Err(ErrorKind::PermissionDenied.into())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+    fs::remove_file(leftover.unwrap()).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "x: 1");
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
 /// Serialize `value` as a Ktav document and write it to `path`.
+/// Relative paths are resolved before calling the serializer.
 ///
 /// Writes and syncs a temporary file in the same directory before publishing it.
 /// A new path requires hard-link support and starts with private permissions on
@@ -231,6 +286,20 @@ pub fn to_string<T: ?Sized + Serialize>(value: &T) -> Result<String> {
 /// a lock. A cleanup error after creating a new file may leave it in place.
 pub fn to_file<T: ?Sized + Serialize, P: AsRef<Path>>(value: &T, path: P) -> Result<()> {
     let path = path.as_ref();
+    let absolute;
+    let path = if path.is_absolute() {
+        path
+    } else {
+        absolute = std::env::current_dir()?.join(path);
+        if !absolute.is_absolute() || path.as_os_str().is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "expected a file path",
+            )
+            .into());
+        }
+        absolute.as_path()
+    };
     let snapshot = match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() => Some((meta, fs::read(path)?)),
         Ok(_) => {
@@ -247,15 +316,12 @@ pub fn to_file<T: ?Sized + Serialize, P: AsRef<Path>>(value: &T, path: P) -> Res
     if let Some((meta, original)) = snapshot {
         file_save::save(path, &meta, &original, &text)?;
     } else {
-        let tmp = file_save::with_temp(path, |mut file, tmp| {
-            use std::io::Write;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            // В отличие от rename, не затрёт файл, появившийся после проверки.
-            fs::hard_link(tmp, path)
-        })?;
-        fs::remove_file(tmp)?;
+        create_document(
+            path,
+            &text,
+            |a, b| fs::hard_link(a, b),
+            |p| fs::remove_file(p),
+        )?;
     }
     Ok(())
 }

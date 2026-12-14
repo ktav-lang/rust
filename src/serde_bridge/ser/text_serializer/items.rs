@@ -161,6 +161,8 @@ impl<'a> ser::Serializer for ItemValueSer<'a> {
         self.write_scalar_line(&s)
     }
 
+    collect_display!();
+
     fn serialize_str(self, v: &str) -> Result<()> {
         self.write_scalar_line(v)
     }
@@ -420,6 +422,8 @@ impl<'a> ser::Serializer for RootFirstItemSer<'a> {
     fn serialize_char(self, v: char) -> Result<()> {
         self.scalar_item().serialize_char(v)
     }
+    collect_display!();
+
     fn serialize_str(self, v: &str) -> Result<()> {
         self.scalar_item().serialize_str(v)
     }

@@ -864,7 +864,11 @@ fn loads_fixture_and_exercises_the_abi() {
         assert!(envelope["reason"].is_string());
     }
     if let Some(cases) = crate::layout_wire() {
-        for (json, reason, path) in cases.writer_errors {
+        for (json, reason, path) in cases
+            .writer_errors
+            .into_iter()
+            .chain(crate::combined().unwrap().writer_errors)
+        {
             let input = json.as_bytes();
             for (symbol, direct) in [
                 (b"ktav_dumps".as_slice(), ktav::cabi::dumps(input)),
@@ -987,7 +991,8 @@ fn check_wire_depth(lib: &libloading::Library) {
         leaves: [[String; 2]; 6],
     }
     if let Some(cases) = crate::regressions::load::<Wire>("wire") {
-        for input in &cases.reject_loads {
+        let combined = crate::combined().unwrap();
+        for input in cases.reject_loads.iter().chain(&combined.reject_loads) {
             for name in [b"ktav_loads".as_slice(), b"ktav_loads_strict"] {
                 let (rc, out, err) = call(lib, name, input.as_bytes());
                 assert_eq!(rc, 1);
@@ -997,7 +1002,12 @@ fn check_wire_depth(lib: &libloading::Library) {
                 assert!(err.contains("reserved numeric tag"));
             }
         }
-        for input in crate::format_edit().unwrap().duplicates {
+        for input in crate::format_edit()
+            .unwrap()
+            .duplicates
+            .into_iter()
+            .chain(combined.duplicates)
+        {
             let direct = ktav::cabi::dumps(input.as_bytes()).unwrap_err();
             let (rc, out, err) = call(lib, b"ktav_dumps", input.as_bytes());
             assert_eq!(rc, 1);
@@ -1015,7 +1025,7 @@ fn check_wire_depth(lib: &libloading::Library) {
         }
 
         for (depth, plain_ok, tagged_ok) in cases.depths {
-            for [leaf, tagged] in &cases.leaves {
+            for [leaf, tagged] in cases.leaves.iter().chain(&combined.leaves) {
                 for mixed in [false, true] {
                     let wrap = |v: &str| {
                         if !mixed {
