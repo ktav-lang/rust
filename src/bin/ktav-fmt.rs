@@ -15,6 +15,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 enum Mode {
@@ -25,34 +26,33 @@ enum Mode {
 
 fn main() -> ExitCode {
     let mut mode = Mode::InPlace;
-    let mut paths: Vec<String> = Vec::new();
+    let mut paths: Vec<PathBuf> = Vec::new();
     let mut saw_flag_conflict = false;
 
-    for arg in std::env::args().skip(1) {
-        match arg.as_str() {
-            "--check" => {
+    for arg in std::env::args_os().skip(1) {
+        match arg.to_str() {
+            Some("--check") => {
                 if matches!(mode, Mode::Stdout) {
                     saw_flag_conflict = true;
                 }
                 mode = Mode::Check;
             }
-            "--stdout" => {
+            Some("--stdout") => {
                 if matches!(mode, Mode::Check) {
                     saw_flag_conflict = true;
                 }
                 mode = Mode::Stdout;
             }
-            "-h" | "--help" => {
+            Some("-h" | "--help") => {
                 print_usage();
                 return ExitCode::SUCCESS;
             }
-            "-" => paths.push(arg),
-            other if other.starts_with('-') && other.len() > 1 => {
+            Some(other) if other.starts_with('-') && other.len() > 1 => {
                 eprintln!("ktav-fmt: unrecognized flag '{other}'");
                 print_usage();
                 return ExitCode::FAILURE;
             }
-            other => paths.push(other.to_string()),
+            _ => paths.push(arg.into()),
         }
     }
 
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
     let mut found_unformatted = false;
 
     for path in &paths {
-        let is_stdin = path == "-";
+        let is_stdin = path.as_os_str() == "-";
 
         let original = if is_stdin {
             let mut buf = String::new();
@@ -87,7 +87,7 @@ fn main() -> ExitCode {
             match fs::read_to_string(path) {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("ktav-fmt: {path}: {e}");
+                    eprintln!("ktav-fmt: {}: {e}", path.display());
                     had_error = true;
                     continue;
                 }
@@ -97,7 +97,7 @@ fn main() -> ExitCode {
         let formatted = match ktav::format_str(&original) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("ktav-fmt: {path}: {e}");
+                eprintln!("ktav-fmt: {}: {e}", path.display());
                 had_error = true;
                 continue;
             }
@@ -106,7 +106,10 @@ fn main() -> ExitCode {
         match mode {
             Mode::Check => {
                 if formatted != original {
-                    println!("{path}");
+                    if let Err(e) = write_path(path) {
+                        eprintln!("ktav-fmt: writing stdout: {e}");
+                        return ExitCode::FAILURE;
+                    }
                     found_unformatted = true;
                 }
             }
@@ -124,7 +127,7 @@ fn main() -> ExitCode {
                     }
                 } else if formatted != original {
                     if let Err(e) = fs::write(path, &formatted) {
-                        eprintln!("ktav-fmt: {path}: {e}");
+                        eprintln!("ktav-fmt: {}: {e}", path.display());
                         had_error = true;
                     }
                 }
@@ -137,6 +140,18 @@ fn main() -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn write_path(path: &Path) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        out.write_all(path.as_os_str().as_bytes())?;
+        out.write_all(b"\n")
+    }
+    #[cfg(not(unix))]
+    writeln!(out, "{}", path.display())
 }
 
 fn print_usage() {

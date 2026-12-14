@@ -7,3 +7,6 @@ mod errors;
 mod serde;
 #[path = "suite/spec.rs"]
 mod spec_conformance;
+
+#[path = "fixtures/regressions.rs"]
+mod regressions;

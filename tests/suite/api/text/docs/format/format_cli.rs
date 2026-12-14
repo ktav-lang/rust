@@ -146,3 +146,142 @@ fn no_arguments_prints_usage_and_fails() {
     let output = Command::new(bin()).output().unwrap();
     assert!(!output.status.success());
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CliCases {
+    help: [String; 2],
+    errors: [(Vec<String>, String); 3],
+    malformed: String,
+    invalid_utf8: Vec<u8>,
+    valid: String,
+    formatted: String,
+}
+
+#[test]
+fn flags_and_conflicts_have_stable_exit_codes() {
+    let Some(cases) = crate::regressions::load::<CliCases>("cli") else {
+        return;
+    };
+    for flag in cases.help {
+        let out = Command::new(bin()).arg(flag).output().unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8(out.stderr).unwrap().contains("Usage:"));
+    }
+    for (args, diagnostic) in cases.errors {
+        let out = Command::new(bin()).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8(out.stderr).unwrap().contains(&diagnostic));
+    }
+}
+
+#[test]
+fn batch_preserves_invalid_inputs_and_continues() {
+    let Some(cases) = crate::regressions::load::<CliCases>("cli") else {
+        return;
+    };
+    let malformed = write_temp("malformed", &cases.malformed);
+    let bytes = write_temp("bytes", "");
+    fs::write(&bytes, &cases.invalid_utf8).unwrap();
+    let valid = write_temp("valid", &cases.valid);
+    let out = Command::new(bin())
+        .args([&malformed, &bytes, &valid])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(fs::read(&bytes).unwrap(), cases.invalid_utf8);
+    assert_eq!(fs::read_to_string(&malformed).unwrap(), cases.malformed);
+    assert_eq!(fs::read_to_string(&valid).unwrap(), cases.formatted);
+    for path in [malformed, bytes, valid] {
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn read_only_file_reports_write_failure() {
+    let src = "a: {b: 1}\n";
+    let path = write_temp("readonly", src);
+    let original = fs::metadata(&path).unwrap().permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&path, readonly).unwrap();
+    let result = Command::new(bin()).arg(&path).output();
+    fs::set_permissions(&path, original).unwrap();
+    let out = result.unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("readonly"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), src);
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_path_is_reported_byte_for_byte() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut path = write_temp("native", "");
+    fs::remove_file(&path).unwrap();
+    path.set_extension(std::ffi::OsStr::from_bytes(b"\xff"));
+    let mut file = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(file) => file,
+        // APFS может отклонить само имя файла (EILSEQ).
+        #[cfg(target_os = "macos")]
+        Err(err) if err.raw_os_error() == Some(92) => {
+            let out = Command::new(bin())
+                .arg("--check")
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            assert!(out.stdout.is_empty());
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                stderr.contains(&format!("ktav-fmt: {}:", path.display())),
+                "{stderr}"
+            );
+            return;
+        }
+        Err(err) => panic!("{}: {err}", path.display()),
+    };
+    file.write_all(b"a: {b: 1}\n").unwrap();
+    drop(file);
+    let out = Command::new(bin())
+        .arg("--check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, [path.as_os_str().as_bytes(), b"\n"].concat());
+    assert!(Command::new(bin()).arg(&path).status().unwrap().success());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "a: {\n    b: 1\n}\n");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn closed_pipe_is_an_io_error_not_a_panic() {
+    for args in [&["--check", "-"][..], &["--stdout", "-"], &["-"]] {
+        let mut child = Command::new(bin())
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"a: {b: 1}\n")
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("writing stdout"));
+    }
+}

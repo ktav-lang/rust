@@ -111,6 +111,13 @@ fn inline_owner<S: AsRef<str>>(
             Kind::Scalar => None,
         }
         .ok_or(EditError::NotFound)?;
+        // Reopen снимает слот, но не физические границы исходной пары.
+        if let Some((start, end)) = node.inline_range {
+            let range = start as usize..end as usize;
+            if range.contains(&pos) {
+                return Ok(Some((range.start, range.end)));
+            }
+        }
         if let Some(slot) = node.slot() {
             let (start, end) = slot_body(slot);
             if let Some(body) = source.get(start..end) {

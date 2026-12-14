@@ -133,6 +133,22 @@ fn enum_payloads_and_nested_structures() {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypedCases {
+    batch: String,
+    wrong_pair_size: [String; 2],
+    maps: String,
+    extra_entries: [String; 2],
+    nested: String,
+    bad_tuple: String,
+    missing_field: String,
+}
+
+fn typed_cases() -> Option<TypedCases> {
+    crate::regressions::load("typed")
+}
+
 #[test]
 fn fixed_sequences_consume_only_their_own_closer() {
     #[derive(Debug, PartialEq, Deserialize)]
@@ -141,7 +157,8 @@ fn fixed_sequences_consume_only_their_own_closer() {
         empty: [u8; 0],
         tail: bool,
     }
-    let src = "points: [[1, 2], [3, 4]]\nempty: []\ntail: true";
+    let Some(cases) = typed_cases() else { return };
+    let src = cases.batch.as_str();
     let expected = Batch {
         points: vec![(1, 2), (3, 4)],
         empty: [],
@@ -149,7 +166,7 @@ fn fixed_sequences_consume_only_their_own_closer() {
     };
     assert_eq!(from_str::<Batch>(src).unwrap(), expected);
     assert_eq!(from_value::<Batch>(parse(src).unwrap()).unwrap(), expected);
-    for src in ["[1]", "[1, 2, 3]"] {
+    for src in cases.wrong_pair_size.iter().map(String::as_str) {
         reject::<(u8, u8)>(src);
         reject::<[u8; 2]>(src);
         reject::<Choice>(&format!("{{Point: {src}}}"));
@@ -395,14 +412,15 @@ impl<'de, const ANY: bool> Deserialize<'de> for OneEntry<ANY> {
 fn fixed_maps_consume_only_their_own_closer() {
     fn check<const ANY: bool>() {
         type Batch<const MODE: bool> = (OneEntry<MODE>, OneEntry<MODE>, bool);
-        let src = "[{a: 1}, {b: 2}, true]";
+        let Some(cases) = typed_cases() else { return };
+        let src = cases.maps.as_str();
         let expected: Batch<ANY> = (OneEntry("a".into(), 1), OneEntry("b".into(), 2), true);
         assert_eq!(from_str::<Batch<ANY>>(src).unwrap(), expected);
         assert_eq!(
             from_value::<Batch<ANY>>(parse(src).unwrap()).unwrap(),
             expected
         );
-        for src in ["a: 1\nb: 2", "{a: 1, b: 2}"] {
+        for src in cases.extra_entries.iter().map(String::as_str) {
             for result in [
                 from_str::<OneEntry<ANY>>(src),
                 from_value::<OneEntry<ANY>>(parse(src).unwrap()),
@@ -491,7 +509,8 @@ fn map_protocol_and_nested_closers() {
         Data(MapProbe<3>),
     }
     type Batch = (MapProbe<0>, Nested, bool);
-    let src = "[{}, {Data: {a: [1], b: {x: 2}}}, true]";
+    let Some(cases) = typed_cases() else { return };
+    let src = cases.nested.as_str();
     for result in [
         from_str::<Batch>(src),
         from_value::<Batch>(parse(src).unwrap()),
@@ -776,4 +795,33 @@ fn specialized_bytes_write_arrays_but_read_utf8_strings() {
     }
     check::<true>();
     check::<false>();
+}
+
+#[test]
+fn nested_order_and_marker_strings_round_trip() {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    struct Ordered {
+        z: String,
+        a: Vec<String>,
+    }
+    let Some(strings) = crate::regressions::load::<[String; 8]>("strings") else {
+        return;
+    };
+    for text in strings.iter().map(String::as_str) {
+        let item = Ordered {
+            z: text.into(),
+            a: vec![text.into(), "true".into()],
+        };
+        let direct = to_string(&item).unwrap();
+        let owned = ktav::render::render(&to_value(&item).unwrap()).unwrap();
+        for doc in [direct, owned] {
+            assert!(doc.starts_with("z:"));
+            assert!(doc.contains("\na: ["));
+            assert_eq!(from_str::<Ordered>(&doc).unwrap(), item);
+        }
+        in_contexts(item);
+    }
+    let cases = typed_cases().unwrap();
+    reject::<Vec<(String, bool)>>(&cases.bad_tuple);
+    reject::<Vec<Ordered>>(&cases.missing_field);
 }
