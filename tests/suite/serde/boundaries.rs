@@ -963,3 +963,30 @@ fn control_characters_in_map_keys_round_trip_on_both_writers() {
         assert_eq!(from_str::<BTreeMap<String, bool>>(&canonical).unwrap(), map);
     }
 }
+
+#[test]
+fn identifiers_and_non_string_enum_inputs_agree() {
+    #[derive(Debug, Deserialize, PartialEq)]
+    #[serde(field_identifier)]
+    enum Identifier {
+        First,
+        Second,
+    }
+    for (name, id) in [("First", Identifier::First), ("Second", Identifier::Second)] {
+        let src = format!("value: {name}");
+        assert_eq!(from_str::<Field<Identifier>>(&src).unwrap().value, id);
+        assert_eq!(
+            from_value::<Field<Identifier>>(parse(&src).unwrap())
+                .unwrap()
+                .value,
+            id
+        );
+    }
+    for invalid in ["true", "null", "[1]", "2.5"] {
+        reject::<Identifier>(invalid);
+        reject::<Choice>(invalid);
+    }
+    for value in [Value::String("no".into()), Value::Float("1.25".into())] {
+        assert!(from_value::<Vec<bool>>(value).is_err());
+    }
+}

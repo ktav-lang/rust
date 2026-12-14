@@ -375,3 +375,18 @@ fn standalone(
     out.push_str(body.as_str());
     Ok(Some(out))
 }
+
+#[test]
+fn expansion_rejects_unfinished_keys_and_unbalanced_values() {
+    for body in ["{missing}", "{'unfinished: 1}", r"{key: bad\q}"] {
+        let result = expand(body, "", "\n", 100, (0, body.len()), true, 0);
+        assert!(
+            matches!(result, Err(EditError::Unsupported { .. })),
+            "{body}"
+        );
+    }
+    assert!(matches!(
+        expand("[]", "", "\n", 100, (0, 2), true, MAX_INLINE_DEPTH + 1),
+        Err(EditError::Unsupported { .. })
+    ));
+}

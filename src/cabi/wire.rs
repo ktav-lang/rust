@@ -341,6 +341,15 @@ mod tests {
     use serde::de::value::{Error as DeError, F64Deserializer, I64Deserializer};
 
     #[test]
+    fn binary_input_is_not_a_json_wire_value() {
+        let result = WireSeed(WIRE_DEPTH).visit_bytes::<DeError>(b"not JSON");
+        let Err(error) = result else {
+            panic!("accepted binary payload")
+        };
+        assert!(error.to_string().contains("expected a JSON value"));
+    }
+
+    #[test]
     fn native_numeric_visitors_preserve_kind_and_reserve_tag_depth() {
         for (n, expected) in [(-0.0, "-0.0"), (1.0, "1.0"), (-1.25, "-1.25")] {
             let d = F64Deserializer::<DeError>::new(n);

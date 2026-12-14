@@ -92,3 +92,75 @@ fn nested_replacements_force_layout_or_reject_excess_depth() {
         Err(EditError::Unsupported { .. })
     ));
 }
+
+#[test]
+fn invalid_input_and_failed_verification_never_produce_a_patch() {
+    let src = "a: 1\na: 2";
+    for result in [
+        apply(src, &["a"], &Value::Null),
+        insert_apply(src, &["b"], &Value::Null),
+        remove_apply(src, &["a"]),
+        rename_apply(src, &["a"], "b"),
+    ] {
+        assert!(
+            matches!(result, Err(EditError::Unsupported {reason}) if reason.contains("source text does not parse"))
+        );
+    }
+    let expected = crate::parse("a: 1\nb: 2").unwrap();
+    assert!(
+        matches!(ops::verify(src, &expected), Err(EditError::Unsupported {reason}) if reason.contains("invalid document"))
+    );
+    assert!(
+        matches!(ops::verify("b: 2\na: 1", &expected), Err(EditError::Unsupported {reason}) if reason.contains("semantic mismatch"))
+    );
+    let invalid = Value::Array(vec![Value::String("a\rb".into())]);
+    assert!(
+        matches!(apply("k: old", &["k"], &invalid), Err(EditError::Unsupported {reason}) if reason.contains("not representable"))
+    );
+}
+
+#[test]
+fn multiple_data_ranges_do_not_hide_real_comments() {
+    let body = "a: {\n    x: ((\n## x\n    ))\n    y: (\n        ## y\n    )\n}";
+    let empty = Value::Object(Default::default());
+    let out = apply(body, &["a"], &empty).unwrap();
+    assert_eq!(crate::parse(&out).unwrap(), crate::parse("a: {}").unwrap());
+    for marker in ["    x:", "    y:", "}"] {
+        let doc = body.replace(marker, &format!("  ## keep\n{marker}"));
+        for result in [apply(&doc, &["a"], &empty), remove_apply(&doc, &["a"])] {
+            assert!(
+                matches!(result, Err(EditError::Unsupported {reason}) if reason.contains("comment"))
+            );
+        }
+    }
+}
+
+#[test]
+fn layout_rejects_inconsistent_ranges_before_slicing() {
+    let source = "{k: 1}";
+    let root = tree::build(source).unwrap();
+    for (candidate, splice) in [("{k:", (4, 5, 1)), (source, (4, 5, usize::MAX))] {
+        let result = layout::adjust(
+            source,
+            candidate.to_owned(),
+            &root,
+            &["k"],
+            &Value::Null,
+            splice,
+        );
+        assert!(
+            matches!(result, Err(EditError::Unsupported { reason }) if reason.contains("layout"))
+        );
+    }
+    let doc = "k: 1";
+    let scalar = tree::build(doc).unwrap();
+    assert!(matches!(
+        ops::node_at(&scalar, &["k", "missing"]),
+        Err(EditError::NotFound)
+    ));
+    let mut value = crate::parse(doc).unwrap();
+    assert!(matches!(
+        ops::value_at(&mut value, &["k", "missing"]),
+        Err(EditError::NotFound)
+    ));
+}
