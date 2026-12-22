@@ -14,10 +14,8 @@
 
 **Playground:** convert JSON / YAML / TOML / INI ⇄ Ktav in your browser at **[ktav-lang.github.io](https://ktav-lang.github.io/)**.
 
-**Version in preparation: 0.9.0, not published.** This branch combines
-lossless source editing by path and the new source-error location model.
-`Cargo.toml` targets the draft spec corpus `versions/0.9/tests`; published
-0.8.1 remains unchanged. See [`ktav-lang/spec`](https://github.com/ktav-lang/spec)
+**Version 0.9.0** adds lossless source editing by path and precise
+source-error locations. It follows specification 0.9.0. See [`ktav-lang/spec`](https://github.com/ktav-lang/spec)
 for the specification and [`CHANGELOG.md`](CHANGELOG.md) for the migration.
 
 ---
@@ -512,8 +510,7 @@ EOF diagnostics cover the innermost opener through EOF and report its line.
 Coordinates preserve BOM and LF/CR/CRLF; `Span::line_col` and envelope
 `line_text` recognize all three terminators. I/O and writer failures retain
 absent source positions. The ten-field JSON schema below is unchanged.
-The new location oracles live in the draft `versions/0.9/tests` spec corpus;
-this working version has not been published.
+The new location oracles live in the `versions/0.9/tests` spec corpus.
 
 ## Examples: Ktav → JSON5
 
@@ -889,9 +886,9 @@ not already formatted, so it drops straight into CI next to
 
 In-place formatting replaces a changed file with a synced file in the same directory. It checks the original bytes and metadata again before replacement, but does not lock out concurrent writers. Avoid simultaneous saves. Symlinks are not replaced. On Unix the formatter preserves mode bits and refuses hard links, set-ID files and changes of owner or group. On Windows other hard links keep the old content. ACLs, extended attributes and alternate streams are not guaranteed to survive. Use `--stdout` if you need to manage those yourself.
 
-## Source editing (unreleased)
+## Source editing
 
-This API is under development and is **not included in the published 0.8.1 crate**.
+Available since 0.9.0.
 Unlike `format_str`, `ktav::edit` does not reformat the whole document: it replaces an existing value in the original text. Bytes outside the effective edit range remain unchanged, including comments, blank lines, key spelling, ordering, indentation, BOM and existing line endings. The range normally contains only the target; when readability requires expanding inline ancestors, it includes those wrappers. A raw marker is adjusted only when the new value requires it. The input is borrowed; success returns a new `String`, and an error leaves the input untouched.
 
 ```rust
@@ -923,7 +920,7 @@ Replacement is joined by `insert_value`, `remove_value` and `rename_key` (see th
 
 `EditError::InvalidPath` reports a malformed textual path and byte offset; `NotFound` covers missing keys, invalid/out-of-range array indexes and descent through a scalar. `Unsupported` rejects an invalid source, an unrepresentable replacement or a replacement for which this implementation cannot preserve the surrounding text. In particular, a whole object assembled from separate dotted/reopened definitions has no single replacement range, and replacing a container must not delete its internal comments. Its individual leaves remain editable. Inline values use escapes for CR and LF. Outside inline compounds, CR-containing strings and some context-dependent multiline/container replacements are rejected rather than silently rewritten. Every returned patch is parsed and checked against the intended value tree; errors never return a partially edited document.
 
-### Insertion, removal and renaming (unreleased)
+### Insertion, removal and renaming
 
 `insert_value(source, path, value)` adds a new final Object key under an existing Object parent. The pair is appended as a whole line: at the end of the parent for block and implicit-root containers, as an inline segment before the closer for inline containers; the source EOL and the presence or absence of the final newline are preserved. An existing key is `EditError::AlreadyExists` — insertion never overwrites; insertion into an Array is an explicit `Unsupported`; missing intermediates and descent through a scalar are `NotFound`. Inline strings use the inline escaper (commas, brackets, backslash, line breaks, numeric-looking bodies); when the readability rules require it, the inline parent is expanded to block form; when a lossless block form is unavailable (a CR, a `))` line), the verified inline form is kept.
 
@@ -935,7 +932,7 @@ All three operations have `*_segments` variants taking decoded literal segments,
 
 ### Source-edit cookbook
 
-These examples describe the unreleased 0.9 API, not the published 0.8.1 package. They replace existing values only: keys are not renamed, missing paths are not created, and entries are not removed. Each snippet is independent; Rust `?` assumes an enclosing `Result`-returning function. Go examples panic only for these fixed, known-valid inputs; applications should handle the returned error.
+These examples require version 0.9.0 or later. They replace existing values only: keys are not renamed, missing paths are not created, and entries are not removed. Each snippet is independent; Rust `?` assumes an enclosing `Result`-returning function. Go examples panic only for these fixed, known-valid inputs; applications should handle the returned error.
 
 ```rust
 use ktav::edit::{edit_value, edit_value_segments};
@@ -1094,7 +1091,7 @@ The Go, Java, PHP, C#, JS and Python bindings share the Rust core. The off-by-de
 ktav::declare_cabi!();
 ```
 
-The **unreleased 0.9 preparation uses ABI 2**, with eighteen symbols: fifteen document functions (`ktav_loads`, `ktav_loads_strict`, `ktav_dumps`, `ktav_dumps_force_strings`, `ktav_emit_canonical`, `ktav_format`, `ktav_canonical_from_source`, `ktav_edit_value`, `ktav_edit_value_segments`, `ktav_insert_value`, `ktav_insert_value_segments`, `ktav_remove_value`, `ktav_remove_value_segments`, `ktav_rename_key`, `ktav_rename_key_segments`), `ktav_free`, `ktav_version` and `ktav_abi_version`. The six object-mutation functions are additive ABI 2 exports: existing binaries keep working unchanged, and bindings that need insert/remove/rename must require the new symbols — there is no hidden pure fallback. Hosts must reject an ABI-1 binary rather than silently falling back to a different backend. This does not publish or change a binding package version.
+**Version 0.9 uses ABI 2**, with eighteen symbols: fifteen document functions (`ktav_loads`, `ktav_loads_strict`, `ktav_dumps`, `ktav_dumps_force_strings`, `ktav_emit_canonical`, `ktav_format`, `ktav_canonical_from_source`, `ktav_edit_value`, `ktav_edit_value_segments`, `ktav_insert_value`, `ktav_insert_value_segments`, `ktav_remove_value`, `ktav_remove_value_segments`, `ktav_rename_key`, `ktav_rename_key_segments`), `ktav_free`, `ktav_version` and `ktav_abi_version`. The six object-mutation functions are additive ABI 2 exports: existing binaries keep working unchanged, and bindings that need insert/remove/rename must require the new symbols — there is no hidden pure fallback. Hosts must reject an ABI-1 binary rather than silently falling back to a different backend. This does not publish or change a binding package version.
 
 Both edit functions take three length-delimited byte inputs: Ktav source, path and replacement JSON wire value. The first path is UTF-8 dotted text; the second is a JSON array of literal decoded strings. Tagged numeric values (`$i` / `$f`) preserve scalar types and precision; the replacement may itself be a scalar. Success returns UTF-8 Ktav source, not a JSON string, using the same lossless editing and readability rules as `ktav::edit`. The mutation family adds `ktav_insert_value(_segments)` for appending a new Object key, `ktav_remove_value(_segments)` with exactly two input buffers (source and path, no replacement), and `ktav_rename_key(_segments)` whose `new_key` input is a UTF-8 literal decoded key — not JSON and not path syntax.
 
@@ -1134,14 +1131,11 @@ their parent module.
 
 ## Installation
 
-The published dependency below is 0.8.1; it does not include the new path
-editing or 0.9 error model. Version 0.9.0 currently requires this source checkout.
-
-After 0.9.0 is published, use `ktav = "0.9.0"`. For `to_file` migration requirements see the [changelog](CHANGELOG.md#090).
+For `to_file` migration requirements see the [changelog](CHANGELOG.md#090--2026-12-15).
 
 ```toml
 [dependencies]
-ktav = "0.8.1"
+ktav = "0.9.0"
 serde = { version = "1", features = ["derive"] }
 ```
 

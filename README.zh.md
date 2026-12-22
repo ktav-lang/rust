@@ -13,9 +13,7 @@
 
 **演练场：** 在浏览器中互转 JSON / YAML / TOML / INI ⇄ Ktav — **[ktav-lang.github.io](https://ktav-lang.github.io/)**。
 
-**0.9.0 正在准备中，尚未发布。** 本分支同时包含按路径无损编辑源文本
-及新的源错误坐标模型。`Cargo.toml` 指向规范草案语料 `versions/0.9/tests`；
-已发布的 0.8.1 保持不变。规范见
+**0.9.0** 新增按路径无损编辑源文本和精确的源错误坐标，遵循规范 0.9.0。规范见
 [`ktav-lang/spec`](https://github.com/ktav-lang/spec)，迁移说明见
 [`CHANGELOG.zh.md`](CHANGELOG.zh.md)。
 
@@ -474,8 +472,7 @@ Rust 数值类型(`u8`..`u128`、`i8`..`i128`、`usize`、`isize`、`f32`、`f64
 错误字节；EOF 诊断覆盖最内层未闭合起始标记至 EOF，并报告起始标记所在行。
 坐标保留 BOM 及 LF/CR/CRLF；`Span::line_col` 和 envelope 的 `line_text`
 识别全部三种换行形式。I/O 及 writer 错误仍不携带源位置。下述十字段 JSON
-格式不变。新增位置 oracle 位于规范草案的 `versions/0.9/tests`；
-当前工作版本尚未发布。
+格式不变。新增位置 oracle 位于规范的 `versions/0.9/tests`。
 
 ## 示例:Ktav → JSON5
 
@@ -832,9 +829,9 @@ ktav-fmt -                   read one document from stdin
 
 原地格式化时，只有内容变化才会用同目录中已同步的文件替换原文件。替换前会再次核对原始字节和元数据，但不会锁定其他写入者，请避免同时保存。不会替换符号链接。Unix 保留权限位，拒绝硬链接、带 set-ID 的文件以及所有者或组的变更。在 Windows 上，其他硬链接保留原内容。不保证保留 ACL、扩展属性和备用数据流。如需自行管理，请使用 `--stdout`。
 
-## 源文本编辑（尚未发布）
+## 源文本编辑
 
-此 API 正在开发中，**不包含在已发布的 0.8.1 crate 中**。
+自 0.9.0 起可用。
 与 `format_str` 不同，`ktav::edit` 不会重新格式化整个文档，而是在原始文本中替换已有值。实际编辑范围之外的字节保持不变，包括注释、空行、键的写法、顺序、缩进、BOM 和原有换行符。通常只修改目标；若可读性要求展开行内祖先，编辑范围也包含这些外层容器。仅在新值需要时调整 raw 标记。输入以借用方式传入；成功时返回新的 `String`，出错时原文不变。
 
 ```rust
@@ -866,7 +863,7 @@ assert_eq!(edit_value_segments(source, &path, &replacement)?, expected);
 
 `EditError::InvalidPath` 报告文本路径错误及字节偏移；`NotFound` 表示键不存在、数组索引无效或越界，或试图穿过标量继续访问。`Unsupported` 拒绝无效源文档、无法表示的新值，或当前实现无法在保留周围文本的前提下完成的替换。例如，由分散的点分键或重新打开的定义构成的整个对象没有单一替换范围；替换容器也不能删除其内部注释，但其中的叶子值仍可编辑。行内值使用转义表示 CR 和 LF。在行内复合值之外，含 CR 的字符串及部分依赖上下文的多行/容器替换会被拒绝，而不会被静默改写。所有成功返回的文本都经过解析，并与预期值树比较；错误不会返回部分编辑的文档。
 
-### 插入、删除与重命名（尚未发布）
+### 插入、删除与重命名
 
 `insert_value(source, path, value)` 在已存在的 Object 父级下新增一个末级键。新键值对作为完整一行追加：块级和隐式根容器追加到父级末尾，行内容器作为 closer 前的行内段插入；保留源文档的 EOL 及末尾换行的有无。已存在的键报 `EditError::AlreadyExists`——插入绝不覆盖；对 Array 的插入是显式 `Unsupported`；缺失中间层级和穿过标量为 `NotFound`。行内字符串使用行内转义（逗号、括号、反斜杠、换行、数字样内容）；当可读性规则要求时，行内父级展开为块；若无法无损表示块形式（CR、`))` 行），则保留已验证的行内形式。
 
@@ -878,7 +875,7 @@ assert_eq!(edit_value_segments(source, &path, &replacement)?, expected);
 
 ### 源文本编辑示例
 
-以下示例适用于尚未发布的 0.9 API，而非已发布的 0.8.1 包。只能替换已有值：不会重命名键、创建缺失路径或删除条目。各代码片段相互独立；Rust 的 `?` 假定外层函数返回 `Result`。Go 示例仅针对固定且有效的输入使用 panic；应用程序应处理返回的错误。
+以下示例需要 0.9.0 或更高版本。只能替换已有值：不会重命名键、创建缺失路径或删除条目。各代码片段相互独立；Rust 的 `?` 假定外层函数返回 `Result`。Go 示例仅针对固定且有效的输入使用 panic；应用程序应处理返回的错误。
 
 ```rust
 use ktav::edit::{edit_value, edit_value_segments};
@@ -1037,7 +1034,7 @@ Go、Java、PHP、C#、JS 和 Python 绑定共用 Rust 核心。默认关闭的 
 ktav::declare_cabi!();
 ```
 
-**尚未发布的 0.9 准备版本使用 ABI 2**，包含十八个符号：十五个文档函数（`ktav_loads`、`ktav_loads_strict`、`ktav_dumps`、`ktav_dumps_force_strings`、`ktav_emit_canonical`、`ktav_format`、`ktav_canonical_from_source`、`ktav_edit_value`、`ktav_edit_value_segments`、`ktav_insert_value`、`ktav_insert_value_segments`、`ktav_remove_value`、`ktav_remove_value_segments`、`ktav_rename_key`、`ktav_rename_key_segments`）、`ktav_free`、`ktav_version` 和 `ktav_abi_version`。六个对象变更函数是 ABI 2 的增量导出：现有二进制文件无需改动即可继续工作，需要 insert/remove/rename 的绑定必须要求新符号——没有隐藏的纯实现回退。宿主必须拒绝 ABI 1 二进制文件，不得静默切换后端。这不会发布或更改绑定包版本。
+**0.9 版本使用 ABI 2**，包含十八个符号：十五个文档函数（`ktav_loads`、`ktav_loads_strict`、`ktav_dumps`、`ktav_dumps_force_strings`、`ktav_emit_canonical`、`ktav_format`、`ktav_canonical_from_source`、`ktav_edit_value`、`ktav_edit_value_segments`、`ktav_insert_value`、`ktav_insert_value_segments`、`ktav_remove_value`、`ktav_remove_value_segments`、`ktav_rename_key`、`ktav_rename_key_segments`）、`ktav_free`、`ktav_version` 和 `ktav_abi_version`。六个对象变更函数是 ABI 2 的增量导出：现有二进制文件无需改动即可继续工作，需要 insert/remove/rename 的绑定必须要求新符号——没有隐藏的纯实现回退。宿主必须拒绝 ABI 1 二进制文件，不得静默切换后端。这不会发布或更改绑定包版本。
 
 两个编辑函数均接受三个带长度的字节输入：Ktav 源文档、路径及 JSON wire 替换值。第一个路径为 UTF-8 点分文本；第二个为字面解码字符串的 JSON 数组。带标记的数字（`$i` / `$f`）保留标量类型和精度；替换值本身可以是标量。成功返回 UTF-8 Ktav 源文本，而非 JSON 字符串，遵守与 `ktav::edit` 相同的无损编辑和可读性规则。变更系列新增 `ktav_insert_value(_segments)` 用于追加新的 Object 键、`ktav_remove_value(_segments)`（恰为两个输入缓冲区：source 与 path，无替换参数）以及 `ktav_rename_key(_segments)`，其 `new_key` 输入是 UTF-8 字面已解码键——不是 JSON，也不是路径语法。
 
@@ -1075,14 +1072,11 @@ ktav/
 
 ## 安装
 
-下面的依赖为已发布的 0.8.1，不包含新增路径编辑 API 或 0.9 错误模型。
-准备中的 0.9.0 目前需要使用本源代码 checkout。
-
-0.9.0 发布后请使用 `ktav = "0.9.0"`。`to_file` 的迁移要求见[更新日志](CHANGELOG.zh.md#090)。
+`to_file` 的迁移要求见[更新日志](CHANGELOG.zh.md#090--2026-12-15)。
 
 ```toml
 [dependencies]
-ktav = "0.8.1"
+ktav = "0.9.0"
 serde = { version = "1", features = ["derive"] }
 ```
 

@@ -15,10 +15,8 @@
 
 **Playground:** convert JSON / YAML / TOML / INI ⇄ Ktav in your browser at **[ktav-lang.github.io](https://ktav-lang.github.io/)**.
 
-**Version in preparation: 0.9.0, not published.** This branch combines
-lossless source editing by path and the new source-error location model.
-`Cargo.toml` targets the draft spec corpus `versions/0.9/tests`; published
-0.8.1 remains unchanged. See [`ktav-lang/spec`](https://github.com/ktav-lang/spec)
+**Version 0.9.0** adds lossless source editing by path and precise
+source-error locations. It follows specification 0.9.0. See [`ktav-lang/spec`](https://github.com/ktav-lang/spec)
 for the specification and [`CHANGELOG.md`](CHANGELOG.md) for the migration.
 
 ---
@@ -40,10 +38,8 @@ for the specification and [`CHANGELOG.md`](CHANGELOG.md) for the migration.
 
 **Песочница:** конвертация JSON / YAML / TOML / INI ⇄ Ktav прямо в браузере — **[ktav-lang.github.io](https://ktav-lang.github.io/)**.
 
-**Готовится версия 0.9.0, ещё не опубликована.** Эта ветка объединяет
-lossless-редактирование исходного текста по пути и новую модель координат
-ошибок. `Cargo.toml` указывает на draft corpus спеки `versions/0.9/tests`;
-опубликованная 0.8.1 не меняется. Спецификация —
+**Версия 0.9.0** добавляет lossless-редактирование исходного текста по пути
+и точные координаты ошибок. Она следует спецификации 0.9.0. Спецификация —
 [`ktav-lang/spec`](https://github.com/ktav-lang/spec), миграция —
 [`CHANGELOG.ru.md`](CHANGELOG.ru.md).
 
@@ -65,9 +61,7 @@ lossless-редактирование исходного текста по пу�
 
 **演练场：** 在浏览器中互转 JSON / YAML / TOML / INI ⇄ Ktav — **[ktav-lang.github.io](https://ktav-lang.github.io/)**。
 
-**0.9.0 正在准备中，尚未发布。** 本分支同时包含按路径无损编辑源文本
-及新的源错误坐标模型。`Cargo.toml` 指向规范草案语料 `versions/0.9/tests`；
-已发布的 0.8.1 保持不变。规范见
+**0.9.0** 新增按路径无损编辑源文本和精确的源错误坐标，遵循规范 0.9.0。规范见
 [`ktav-lang/spec`](https://github.com/ktav-lang/spec)，迁移说明见
 [`CHANGELOG.zh.md`](CHANGELOG.zh.md)。
 

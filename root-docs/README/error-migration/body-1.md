@@ -10,8 +10,7 @@ EOF diagnostics cover the innermost opener through EOF and report its line.
 Coordinates preserve BOM and LF/CR/CRLF; `Span::line_col` and envelope
 `line_text` recognize all three terminators. I/O and writer failures retain
 absent source positions. The ten-field JSON schema below is unchanged.
-The new location oracles live in the draft `versions/0.9/tests` spec corpus;
-this working version has not been published.
+The new location oracles live in the `versions/0.9/tests` spec corpus.
 
 >>>>> lang=ru
 ## Миграция модели ошибок (0.9)
@@ -26,8 +25,7 @@ this working version has not been published.
 сохраняют BOM и LF/CR/CRLF; `Span::line_col` и envelope `line_text`
 учитывают все три терминатора. Ошибки I/O и writer по-прежнему не имеют
 позиции исходника. Схема JSON из десяти полей ниже не меняется. Новые
-oracles координат находятся в draft corpus спеки `versions/0.9/tests`;
-эта рабочая версия ещё не опубликована.
+oracles координат находятся в корпусе спецификации `versions/0.9/tests`.
 
 >>>>> lang=zh
 ## 错误模型迁移（0.9）
@@ -39,6 +37,5 @@ oracles координат находятся в draft corpus спеки `versio
 错误字节；EOF 诊断覆盖最内层未闭合起始标记至 EOF，并报告起始标记所在行。
 坐标保留 BOM 及 LF/CR/CRLF；`Span::line_col` 和 envelope 的 `line_text`
 识别全部三种换行形式。I/O 及 writer 错误仍不携带源位置。下述十字段 JSON
-格式不变。新增位置 oracle 位于规范草案的 `versions/0.9/tests`；
-当前工作版本尚未发布。
+格式不变。新增位置 oracle 位于规范的 `versions/0.9/tests`。
 
