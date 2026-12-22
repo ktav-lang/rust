@@ -1,7 +1,7 @@
 >>>>> lang=en
-## Source editing (unreleased)
+## Source editing
 
-This API is under development and is **not included in the published 0.8.1 crate**.
+Available since 0.9.0.
 Unlike `format_str`, `ktav::edit` does not reformat the whole document: it replaces an existing value in the original text. Bytes outside the effective edit range remain unchanged, including comments, blank lines, key spelling, ordering, indentation, BOM and existing line endings. The range normally contains only the target; when readability requires expanding inline ancestors, it includes those wrappers. A raw marker is adjusted only when the new value requires it. The input is borrowed; success returns a new `String`, and an error leaves the input untouched.
 
 ```rust
@@ -22,9 +22,9 @@ The textual path `key1.key2.0.key4` uses `.` as a separator. Escape a literal do
 ### Preserving the source form
 
 >>>>> lang=ru
-## Редактирование исходного текста (ещё не выпущено)
+## Редактирование исходного текста
 
-API находится в разработке и **не входит в опубликованный crate 0.8.1**.
+Доступно начиная с 0.9.0.
 В отличие от `format_str`, `ktav::edit` не форматирует весь документ заново: заменяет существующее значение в исходном тексте. Байты вне фактического диапазона правки остаются неизменными, включая комментарии, пустые строки, написание ключей, порядок, отступы, BOM и существующие переводы строк. Обычно диапазон содержит только цель; если читаемость требует раскрытия inline-предков, он включает эти обёртки. Raw-маркер корректируется только при необходимости для нового значения. Вход заимствуется; успех возвращает новый `String`, ошибка не меняет исходник.
 
 ```rust
@@ -45,9 +45,9 @@ assert_eq!(edit_value_segments(source, &path, &replacement)?, expected);
 ### Сохранение исходной формы
 
 >>>>> lang=zh
-## 源文本编辑（尚未发布）
+## 源文本编辑
 
-此 API 正在开发中，**不包含在已发布的 0.8.1 crate 中**。
+自 0.9.0 起可用。
 与 `format_str` 不同，`ktav::edit` 不会重新格式化整个文档，而是在原始文本中替换已有值。实际编辑范围之外的字节保持不变，包括注释、空行、键的写法、顺序、缩进、BOM 和原有换行符。通常只修改目标；若可读性要求展开行内祖先，编辑范围也包含这些外层容器。仅在新值需要时调整 raw 标记。输入以借用方式传入；成功时返回新的 `String`，出错时原文不变。
 
 ```rust

@@ -1,8 +1,7 @@
-# The Ktav C ABI (0.9 preparation, ABI 2)
+# The Ktav C ABI (ABI 2)
 
-ABI 2 is not published yet. Before the 0.9 release, consumers must use an
-immutable preparation commit containing the new operations; published 0.8.1
-native binaries use ABI 1 and must be rejected by ABI-2 loaders.
+ABI 2 is available since `ktav` 0.9.0. Native binaries of 0.8.1 and earlier
+use ABI 1 and must be rejected by ABI-2 loaders.
 
 This document specifies the C ABI that the Ktav language bindings
 (Go, Java, PHP, C#, JS, Python) load and call. It is written for the
@@ -26,9 +25,7 @@ Getting started:
 
 ```toml
 # Cargo.toml of the binding's native crate:
-# After 0.9 publication:
 #   [dependencies] ktav = { version = "0.9", features = ["cabi"] }
-# Until then, use an immutable preparation commit rather than a moving branch.
 #   [lib] crate-type = ["cdylib"]
 ```
 
